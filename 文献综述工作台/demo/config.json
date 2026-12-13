@@ -215,7 +215,7 @@
   "views": [
     {
       "id": "dash",
-      "name": "总览仪表板",
+      "name": "研究总览",
       "desc": "",
       "icon": "◧",
       "count": true
@@ -248,7 +248,7 @@
     },
     {
       "id": "db",
-      "name": "文献数据库",
+      "name": "文献库",
       "desc": "",
       "icon": "☰",
       "count": true
@@ -261,7 +261,7 @@
     },
     {
       "id": "decide",
-      "name": "学习决策中心",
+      "name": "阅读计划",
       "desc": "",
       "icon": "◈"
     },
@@ -323,19 +323,19 @@
   "detailTabs": [
     {
       "id": "understand",
-      "label": "三分钟理解"
+      "label": "概览"
     },
     {
       "id": "project",
-      "label": "与本项目的关系"
+      "label": "相关度"
     },
     {
       "id": "eval",
-      "label": "科研评价"
+      "label": "实验与复现"
     },
     {
       "id": "guide",
-      "label": "学习指导"
+      "label": "阅读问题"
     },
     {
       "id": "notes",
@@ -373,6 +373,9 @@
     }
   ],
   "features": {
-    "lab": true
-  }
+    "deriveBands": true
+  },
+  "legacyLsKeys": [
+    "lit-demo-rgbfusion-v5"
+  ]
 }

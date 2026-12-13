@@ -19,7 +19,7 @@
      因为 0 与"未报告"在结论上是两件事。
 """
 import collections
-import io
+from pathlib import Path
 import json
 import os
 import re
@@ -27,9 +27,9 @@ import sys
 
 # 结论里反复出现的口径声明。视图层会把它渲染在页面顶部，避免读者误读。
 BOUNDARY = [
-    "本报告的所有比例，分母都是本批文献总数，不代表学科总量",
+    "基于全部本地文献。刊物和单位占比按有效记录计算，其余占比按本地总篇数计算",
     "某主题在本批样本里篇数少，只说明检索与筛选没覆盖到，不能当作学术空白",
-    "未报告 ≠ 没有：字段为空表示原文没有给出，不代表该方法不使用该数据集或指标",
+    "字段为空只表示本次没有提取到相应信息，请查阅原文核实",
     "被引数、影响因子等外部指标不参与本报告的任何判断",
 ]
 
@@ -38,7 +38,7 @@ def read_json(p, default=None):
     if not os.path.isfile(p):
         return default
     # utf-8-sig：兼容记事本/PowerShell 存出的带 BOM 文件
-    return json.loads(io.open(p, encoding="utf-8-sig").read())
+    return json.loads(Path(p).read_text(encoding="utf-8-sig"))
 
 
 def year_of(p):
@@ -153,8 +153,17 @@ def main():
 
     answers = []
 
+    def grouped(values):
+        # 每篇在同一组内只计一次，计数与回溯清单共用同一数据源。
+        refs = collections.defaultdict(list)
+        for paper in papers:
+            for label in dict.fromkeys(values(paper)):
+                if label:
+                    refs[label].append(paper["id"])
+        return collections.Counter({k: len(ids) for k, ids in refs.items()}), refs
+
     # ---------------------------------------------------------------- Q1 主题构成
-    tc = collections.Counter(p.get("topic") for p in papers if p.get("topic"))
+    tc, topic_ids = grouped(lambda p: [p.get("topic")])
     rows = []
     for i, (tid, v) in enumerate(top(tc)):
         rows.append({"k": tid, "name": topic_name.get(tid, tid), "v": v, "share": share(v, N),
@@ -168,7 +177,7 @@ def main():
                      % (N, len(rows), lead["name"], lead["v"], lead["share"])) if lead else "本批文献没有标注主题",
         "rows": rows,
         "facts": [
-            "主题数 %d 个，平均每主题 %.1f 篇" % (len(rows), N / len(rows)) if rows else "无主题数据",
+            "主题数 %d 个，平均每主题 %.1f 篇" % (len(rows), sum(tc.values()) / len(rows)) if rows else "无主题数据",
             "前两类合计占 %.1f%%" % (rows[0]["share"] + rows[1]["share"] if len(rows) > 1 else (rows[0]["share"] if rows else 0)),
             "篇数最少的主题：「%s」%d 篇" % (rows[-1]["name"], rows[-1]["v"]) if rows else "",
         ],
@@ -177,10 +186,7 @@ def main():
     })
 
     # ---------------------------------------------------------------- Q2 环节覆盖
-    sc = collections.Counter()
-    for p in papers:
-        for s in p.get("stages") or []:
-            sc[s] += 1
+    sc, stage_ids = grouped(lambda p: as_list(p.get("stages")))
     srows = []
     for s in stages:
         v = sc.get(s["id"], 0)
@@ -188,7 +194,7 @@ def main():
                       "share": share(v, N), "thin": v <= max(2, N * 0.08)})
     srows_sorted = sorted(srows, key=lambda r: r["v"])
     thin = [r for r in srows_sorted if r["thin"]]
-    dense = [r for r in reversed(srows_sorted) if not r["thin"]][:3]
+    dense = [r for r in reversed(srows_sorted) if r["v"] > 0][:3]
     answers.append({
         "id": "q2", "no": 2, "kind": "分布",
         "title": "研究集中在哪些技术环节",
@@ -206,7 +212,7 @@ def main():
     })
 
     # ---------------------------------------------------------------- Q3 时间趋势
-    yc = collections.Counter(years)
+    yc, year_ids = grouped(lambda p: [year_of(p)])
     yrows = [{"k": str(y), "v": yc[y], "share": share(yc[y], N)} for y in sorted(yc)]
     recent = sum(v for y, v in yc.items() if y1 and y >= y1 - 2)
     answers.append({
@@ -224,14 +230,15 @@ def main():
     })
 
     # ---------------------------------------------------------------- Q4 方法派别
-    dc = collections.Counter(p.get("dl") for p in papers if p.get("dl"))
+    dc, dl_ids = grouped(lambda p: [p.get("dl")])
     undecided = dc.get("无法确定", 0)
     drows = [{"k": k, "v": v, "share": share(v, N)} for k, v in top(dc)]
+    pairs = collections.Counter((p.get("topic"), p.get("dl")) for p in papers)
     cross = []
     for tid, _ in top(tc):
         row = {"k": tid, "name": topic_name.get(tid, tid), "cells": []}
         for dl in dl_list:
-            row["cells"].append({"k": dl, "v": sum(1 for p in papers if p.get("topic") == tid and p.get("dl") == dl)})
+            row["cells"].append({"k": dl, "v": pairs[tid, dl]})
         cross.append(row)
     # 头条句不能写死「传统方法 %d 篇」：占最多的一类本身可能就是传统方法，
     # 那样会印出「传统方法 5 篇；传统方法 5 篇」。改为按实际第一名分两支。
@@ -262,12 +269,7 @@ def main():
     })
 
     # ---------------------------------------------------------------- Q5 数据基础
-    dst = collections.Counter()
-    ds_ids = collections.defaultdict(list)   # 数据集 -> 用到它的论文 id，供页面直接列"哪几篇"
-    for p in papers:
-        for d in as_list(p.get("datasets")):
-            dst[d] += 1
-            ds_ids[d].append(p.get("id"))
+    dst, ds_ids = grouped(lambda p: as_list(p.get("datasets")))
     no_ds = sum(1 for p in papers if not as_list(p.get("datasets")))
     code = sum(1 for p in papers if p.get("hasCode"))
     code_ids = [p.get("id") for p in papers if p.get("hasCode")]
@@ -276,7 +278,7 @@ def main():
     # 脚本不猜：名字看起来像公开数据集，不等于它真的可以下载。
     public_ds = set(cfg.get("publicDatasets") or [])
     drow = [{"k": k, "v": v, "share": share(v, N), "ids": ds_ids[k],
-             "public": (k in public_ds) if public_ds else None}
+             "public": True if k in public_ds else None}
             for k, v in top(dst, 10)]
     answers.append({
         "id": "q5", "no": 5, "kind": "基础",
@@ -312,7 +314,7 @@ def main():
     # 单独一页条形图对"该读哪篇"没有决策价值。统计量保留给 Q10 用。
 
     # ---------------------------------------------------------------- Q7 发表阵地
-    vc = collections.Counter(short_venue(p.get("venue")) for p in papers if short_venue(p.get("venue")))
+    vc, venue_ids = grouped(lambda p: [short_venue(p.get("venue"))])
     hv = hhi(vc, sum(vc.values()))
     top5 = top(vc, 5)
     answers.append({
@@ -331,7 +333,7 @@ def main():
     })
 
     # ---------------------------------------------------------------- Q8 研究力量
-    uc = collections.Counter(short_unit(p.get("unit")) for p in papers if short_unit(p.get("unit")))
+    uc, unit_ids = grouped(lambda p: [short_unit(p.get("unit"))])
     hu = hhi(uc, sum(uc.values()))
     answers.append({
         "id": "q7", "no": 7, "kind": "集中度",
@@ -353,14 +355,14 @@ def main():
     # 但 Q5 已经把数据集讲清楚，指标又不是这批文献的决策依据，单独一页没人会用来做决定。
     #
     # 一篇论文可能同时有多种问题，而饼图要求互斥，所以只按「最重的一类」归入。
-    # 顺序即严重度：数据异常 > 置信度低 > 未报告数据集 > 未报告指标 > 无开源代码。
+    # 顺序即严重度：数据异常 > 置信度低 > 未报告数据集 > 未报告指标 > 未记录开源代码。
     # 这样各类之和恰好等于总篇数，百分比可以直接读，不会出现加不到 100% 的情况。
     Q_ORDER = [
         ("数据异常", "var(--bad)"),
         ("置信度低", "var(--warn)"),
         ("未抽到数据集", "var(--violet)"),
         ("未抽到指标", "var(--accent2)"),
-        ("无开源代码", "var(--accent)"),
+        ("未记录开源代码", "var(--accent)"),
         ("无标记", "var(--ok)"),
     ]
 
@@ -374,10 +376,10 @@ def main():
         if not as_list(p.get("metrics")):
             return "未抽到指标"
         if not p.get("hasCode"):
-            return "无开源代码"
+            return "未记录开源代码"
         return "无标记"
 
-    qc = collections.Counter(worst_flag(p) for p in papers)
+    qc, quality_ids = grouped(lambda p: [worst_flag(p)])
     qrows = [{"k": name, "v": qc[name], "share": share(qc[name], N), "color": col}
              for name, col in Q_ORDER if qc.get(name)]
     # 颜色按严重度定，但扇区按篇数从大到小排 —— 否则"占比最高"会指向 2 篇那一类
@@ -392,12 +394,18 @@ def main():
         "rows": qrows,
         "facts": ["按最重的一类归类，每篇只计一次，合计等于 %d 篇" % N,
                   "数据异常 %d 篇，逐条说明见「待审核数据」" % qc.get("数据异常", 0),
-                  "无开源代码合计 %d 篇（含已被归入其他类别的）" % (N - code)],
+                  "未记录开源代码合计 %d 篇（含已被归入其他类别的）" % (N - code)],
         "chart": "donut",
         "caveat": ("这是本批文献的元数据完整度，不是对论文水平的评价。"
                    "「未抽到」只表示本次没有从原文取到该字段，既可能原文没写，也可能只读了摘要 —— "
                    "它衡量的是抽取结果，不是文献质量；一篇同时有多项问题时只计入最重的一类。"),
     })
+
+    sources = {"q1": topic_ids, "q2": stage_ids, "q3": {str(y): ids for y, ids in year_ids.items()},
+               "q4": dl_ids, "q5": ds_ids, "q6": venue_ids, "q7": unit_ids, "q8": quality_ids}
+    for answer in answers:
+        for row in answer["rows"]:
+            row["ids"] = sources[answer["id"]].get(row["k"], [])
 
     out = {
         "generated": __import__("datetime").date.today().isoformat(),
@@ -410,8 +418,7 @@ def main():
         "boundary": BOUNDARY,
         "answers": answers,
     }
-    io.open(os.path.join(ddir, "landscape.json"), "w", encoding="utf-8", newline="\n").write(
-        json.dumps(out, ensure_ascii=False, indent=1))
+    Path(ddir, "landscape.json").write_bytes(json.dumps(out, ensure_ascii=False, indent=1).encode("utf-8"))
 
     print("研究现状报告：%d 问 / %d 篇文献 / %s—%s 年" % (len(answers), N, y0, y1))
     for a in answers:

@@ -125,6 +125,7 @@ function chartHBars(items, opt = {}) {
 
 /** 散点：x=相关性 y=难度 半径=学习价值 颜色=主题 */
 function chartScatter(points, opt = {}) {
+  const cutoff=opt.cutoff ?? 72;
   const W = 880, H = 430, pl = 44, pr = 14, pt = 14, pb = 40;
   const iw = W - pl - pr, ih = H - pt - pb;
   const x = v => pl + iw * clamp(v, 0, 100) / 100;
@@ -132,7 +133,7 @@ function chartScatter(points, opt = {}) {
   let g = '';
   // 四象限底色
   // 高耦合 + 低难度 = 优先开始（右下象限）用强调色浅底标出
-  g += `<rect x="${x(72)}" y="${y(3.2)}" width="${x(100) - x(72)}" height="${y(1) - y(3.2)}" fill="color-mix(in srgb,var(--accent) 9%,transparent)"/>`;
+  g += `<rect x="${x(cutoff)}" y="${y(3.2)}" width="${x(100) - x(cutoff)}" height="${y(1) - y(3.2)}" fill="color-mix(in srgb,var(--accent) 9%,transparent)"/>`;
   for (let i = 0; i <= 4; i++) {
     const yy = pt + ih * i / 4;
     g += `<line class="grid-l" x1="${pl}" y1="${yy}" x2="${W - pr}" y2="${yy}"/>`;
@@ -145,12 +146,12 @@ function chartScatter(points, opt = {}) {
   for (let d = 1; d <= 5; d++) {
     g += `<text class="axis" x="${pl - 8}" y="${y(d) + 3}" text-anchor="end">${d}</text>`;
   }
-  g += `<text class="axis" x="${pl + iw / 2}" y="${H - 8}" text-anchor="middle" style="font-size:11px">项目直接耦合度 →</text>`;
-  g += `<text class="axis" transform="translate(11,${pt + ih / 2}) rotate(-90)" text-anchor="middle" style="font-size:11px">阅读难度 →</text>`;
-  g += `<text x="${pl + 6}" y="${pt + 13}" style="font-size:10.5px;fill:var(--muted)">低耦合 · 高难度（暂缓）</text>`;
-  g += `<text x="${W - pr - 6}" y="${pt + 13}" text-anchor="end" style="font-size:10.5px;fill:var(--muted)">高耦合 · 高难度（先补前置知识）</text>`;
-  g += `<text x="${pl + 6}" y="${pt + ih - 5}" style="font-size:10.5px;fill:var(--muted)">低耦合 · 低难度（补充阅读）</text>`;
-  g += `<text x="${W - pr - 6}" y="${pt + ih - 5}" text-anchor="end" style="font-size:10.5px;fill:var(--accent);font-weight:600">高耦合 · 低难度（优先开始）</text>`;
+  g += `<text class="axis" x="${pl + iw / 2}" y="${H - 8}" text-anchor="middle" style="font-size:15px">项目直接耦合度 →</text>`;
+  g += `<text class="axis" transform="translate(11,${pt + ih / 2}) rotate(-90)" text-anchor="middle" style="font-size:15px">阅读难度 →</text>`;
+  g += `<text x="${pl + 6}" y="${pt + 13}" style="font-size:15px;fill:var(--muted)">低耦合 · 高难度（暂缓）</text>`;
+  g += `<text x="${W - pr - 6}" y="${pt + 13}" text-anchor="end" style="font-size:15px;fill:var(--muted)">高耦合 · 高难度（先补前置知识）</text>`;
+  g += `<text x="${pl + 6}" y="${pt + ih - 5}" style="font-size:15px;fill:var(--muted)">低耦合 · 低难度（补充阅读）</text>`;
+  g += `<text x="${W - pr - 6}" y="${pt + ih - 5}" text-anchor="end" style="font-size:15px;fill:var(--accent);font-weight:600">高耦合 · 低难度（优先开始）</text>`;
   points.forEach((p, i) => {
     const r = 3 + (p.lv - 40) / 60 * 5;
     /* 气泡颜色同上：没有显式色就按序取色板。全灰的气泡图等于没有分类维度。 */
@@ -614,138 +615,6 @@ function chartTimeline(items, opt = {}) {
 }
 
 
-
-/* ==========================================================================
- * 分层有向流程图 —— 项目拆解地图专用（V4.0）
- * --------------------------------------------------------------------------
- * nodes = [{ id, name, layer, importance 1-5, status, risk 0-100, cat, keyPath, sel }]
- * edges = [[fromId, toId], ...]
- *
- * 为什么竖着画：项目模块是按"层次"推进的（问题→建模→算法→数值→系统→验证），
- * 横着排 6 列会把画布撑到 1000px 以上，在中间栏里被等比缩到 0.7，字全糊；
- * 竖着排每层只占一行，宽度由"单层最多几个模块"决定，稳定在 650px 左右。
- *
- * 五个视觉通道各管一件事（图例由调用方在卡片下方渲染，不在 SVG 里再写一遍）：
- *   位置 = 所处层次      填充 = 任务类别      边框 = 实现状态
- *   块高 = 项目重要性    右上角三角 = 高风险  虚线边框 = 非关键路径
- * ========================================================================== */
-function dagCatColor(cat) {
-  const m = {
-    '问题定义': 'var(--brand)', '建模': 'var(--accent2)', '算法': 'var(--accent)',
-    '数值': 'var(--violet)', '系统': 'var(--warn)', '验证': 'var(--ok)',
-  };
-  return m[cat] || 'var(--muted)';
-}
-function dagStatusColor(st) {
-  const m = { '已验证': 'var(--ok)', '进行中': 'var(--warn)', '未开始': 'var(--muted)' };
-  return m[st] || 'var(--muted)';
-}
-
-/* 中文断行：按字数硬切，最多两行，第二行末尾加省略号。
-   SVG 没有自动换行，只能自己算。 */
-function dagWrap(s, perLine, maxLines) {
-  s = String(s || '');
-  const lines = [];
-  for (let i = 0; i < s.length && lines.length < maxLines; i += perLine) {
-    lines.push(s.slice(i, i + perLine));
-  }
-  if (s.length > perLine * maxLines && lines.length) {
-    lines[maxLines - 1] = lines[maxLines - 1].slice(0, perLine - 1) + '…';
-  }
-  return lines;
-}
-
-function chartDag(nodes, edges, opt = {}) {
-  nodes = nodes || []; edges = edges || [];
-  if (!nodes.length) return svg(320, 80, '<text x="12" y="44" style="font-size:11px;fill:var(--muted)">没有项目模块</text>', 'dag');
-
-  const NW = opt.nw || 150;      // 节点宽
-  const HG = 14;                 // 同层横向间距
-  const RG = 42;                 // 层间纵向间距（留出箭头与曲线）
-  const PAD = 14;
-  const hOf = n => 24 + clamp(n.importance || 3, 1, 5) * 4;   // 28–44
-
-  /* 按实际出现过的层次压缩成连续行：数据里的 layer 是 1..6 这种人读编号，
-     直接当数组下标会在前面空出一整行，白占 42px 高度。 */
-  const lvSet = {};
-  nodes.forEach(n => { const L = n.layer == null ? 0 : Math.max(0, n.layer | 0); lvSet[L] = 1; });
-  const lvList = Object.keys(lvSet).map(Number).sort((x, y) => x - y);
-  const rowOf = {};
-  lvList.forEach((L, i) => { rowOf[L] = i; });
-  const layers = lvList.map(() => []);
-  nodes.forEach(n => {
-    const L = n.layer == null ? 0 : Math.max(0, n.layer | 0);
-    layers[rowOf[L]].push(n);
-  });
-
-  const widths = layers.map(a => (a.length ? a.length * NW + (a.length - 1) * HG : 0));
-  const innerW = Math.max(NW, Math.max.apply(null, widths.concat([0])));
-  const W = innerW + PAD * 2;
-
-  const pos = {};
-  let y = PAD;
-  layers.forEach(arr => {
-    const hmax = arr.length ? Math.max.apply(null, arr.map(hOf)) : 0;
-    const total = arr.length * NW + Math.max(0, arr.length - 1) * HG;
-    let x = PAD + (innerW - total) / 2;
-    arr.forEach(n => {
-      const h = hOf(n);
-      pos[n.id] = { x: x, y: y + (hmax - h) / 2, w: NW, h: h };
-      x += NW + HG;
-    });
-    y += hmax + RG;
-  });
-  const H = Math.max(120, y - RG + PAD);
-
-  let g = '';
-
-  /* --- 连线先画，避免压在方块上 --- */
-  edges.forEach(e => {
-    const a = pos[e[0]], b = pos[e[1]];
-    if (!a || !b) return;
-    const x1 = a.x + a.w / 2, y1 = a.y + a.h;
-    const x2 = b.x + b.w / 2, y2 = b.y;
-    const back = y2 < y1 + 6;      // 同层或反向依赖：正常贝塞尔会折回压住方块
-    let d;
-    if (!back) {
-      const dy = Math.max(16, (y2 - y1) / 2);
-      d = `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`;
-    } else {
-      // 从右侧绕出去再拐回来，避免和同层节点重叠
-      const r = 26;
-      d = `M${x1},${y1} C${x1 + r},${y1 + 10} ${x2 + r},${y2 - 10} ${x2},${y2}`;
-    }
-    g += `<path d="${d}" fill="none" stroke="var(--line)" stroke-width="1.3"/>`;
-    g += `<path d="M${x2 - 3.6},${y2 - 5} L${x2 + 3.6},${y2 - 5} L${x2},${y2} Z" fill="var(--line)"/>`;
-  });
-
-  /* --- 节点 --- */
-  nodes.forEach(n => {
-    const p = pos[n.id]; if (!p) return;
-    const c = dagCatColor(n.cat);
-    const sc = dagStatusColor(n.status);
-    const riskHi = (n.risk || 0) >= 70;
-    const dash = n.keyPath === false ? ' stroke-dasharray="4 3"' : '';
-    const ring = n.sel ? `<rect x="${p.x - 3}" y="${p.y - 3}" width="${p.w + 6}" height="${p.h + 6}" rx="10"
-        fill="none" stroke="var(--accent)" stroke-width="1.6" opacity=".55"/>` : '';
-    const lines = dagWrap(n.name, 11, 2);
-    const ty = p.y + p.h / 2 - ((lines.length - 1) * 7);
-    g += `<g data-act="state" data-k="labMod" data-val="${n.id}" style="cursor:pointer"
-        data-tip="${String(n.tip || n.name).replace(/"/g, '&quot;')}">`
-      + ring
-      + `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="8" fill="${c}" opacity=".13"/>`
-      + `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="8" fill="none"
-          stroke="${sc}" stroke-width="${n.sel ? 2.2 : 1.5}"${dash}/>`
-      + `<rect x="${p.x}" y="${p.y + 2}" width="3.5" height="${p.h - 4}" rx="1.6" fill="${c}"/>`
-      + lines.map((ln, i) => `<text x="${p.x + p.w / 2}" y="${ty + i * 14}" text-anchor="middle"
-          style="font-size:10.5px;fill:var(--ink);font-weight:600">${ln}</text>`).join('')
-      + (riskHi ? `<path d="M${p.x + p.w - 13},${p.y + 1} L${p.x + p.w - 1},${p.y + 13}"
-          stroke="var(--bad)" stroke-width="2.4" fill="none" stroke-linecap="round"/>` : '')
-      + `</g>`;
-  });
-
-  return svg(W, H, g, 'dag');
-}
 
 /* ------------------------------------------------ 提示气泡 */
 /* 只负责把 [data-tip] 的内容显示出来；点击行为统一由 app.bind.js 处理，

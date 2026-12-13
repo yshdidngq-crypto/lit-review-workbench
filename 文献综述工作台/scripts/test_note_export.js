@@ -16,12 +16,13 @@ const os = require('os');
 const path = require('path');
 
 const CANDIDATES = [
+  process.env.EDGE_PATH,
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
 ];
-const BROWSER = CANDIDATES.find(p => fs.existsSync(p));
+const BROWSER = CANDIDATES.find(p => p && fs.existsSync(p));
 if (!BROWSER) {
   console.error('找不到 Edge / Chrome，无法做真机验证。');
   process.exit(2);

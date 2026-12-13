@@ -31,7 +31,7 @@
 """
 import argparse
 import hashlib
-import io
+from pathlib import Path
 import json
 import os
 import re
@@ -67,9 +67,11 @@ def fetch_json(url):
 
 
 # ---------------------------------------------------------------- 归一化
+import unicodedata
+
 def norm_title(t):
     """标题归一：去标点、去空白、小写。用于跨源去重。"""
-    t = (t or "").lower()
+    t = unicodedata.normalize("NFKC", t or "").casefold()
     t = re.sub(r"<[^>]+>", " ", t)
     t = re.sub(r"[^\w\u4e00-\u9fa5]+", "", t)
     return t
@@ -78,7 +80,7 @@ def norm_title(t):
 def norm_doi(d):
     if not d:
         return ""
-    d = d.strip().lower()
+    d = re.sub(r"^doi:\s*", "", d.strip().lower())
     d = re.sub(r"^https?://(dx\.)?doi\.org/", "", d)
     d = re.sub(r"^doi:\s*", "", d)
     return d
@@ -135,6 +137,7 @@ def search_crossref(q, rows=20):
             "doi": doi,
             "title": title,
             "year": year,
+            "dateParts": dp[0][:3],
             "venue": clean((it.get("container-title") or [""])[0]),
             "authors": auth,
             "abstract": clean(it.get("abstract") or ""),
@@ -170,6 +173,7 @@ def search_openalex(q, per_page=25, since=None):
             "doi": norm_doi(it.get("doi")),
             "title": title,
             "year": it.get("publication_year"),
+            "dateParts": [int(x) for x in (it.get("publication_date") or "").split("-") if x.isdigit()],
             "venue": clean(((it.get("primary_location") or {}).get("source") or {}).get("display_name", "")),
             "authors": [a for a in auth if a],
             "institution": inst,
@@ -209,7 +213,7 @@ def search_arxiv(q, max_results=10):
         if not title:
             continue
         aid = re.search(r"<id>(.*?)</id>", ent)
-        pub = re.search(r"<published>(\d{4})", ent)
+        pub = re.search(r"<published>(\d{4})-(\d\d)-(\d\d)", ent)
         summ = re.search(r"<summary>(.*?)</summary>", ent, re.S)
         auth = re.findall(r"<name>(.*?)</name>", ent)
         doi = re.search(r'<arxiv:doi[^>]*>(.*?)</arxiv:doi>', ent)
@@ -219,6 +223,7 @@ def search_arxiv(q, max_results=10):
             "arxivId": (aid.group(1).rsplit("/", 1)[-1] if aid else ""),
             "title": title,
             "year": int(pub.group(1)) if pub else None,
+            "dateParts": list(map(int, pub.groups())) if pub else [],
             "venue": "arXiv preprint",
             "authors": auth[:8],
             "abstract": clean(summ.group(1)) if summ else "",
@@ -233,40 +238,64 @@ def search_arxiv(q, max_results=10):
 
 
 # ---------------------------------------------------------------- 去重
-def dedupe(records, local_dois, local_titles):
-    """DOI 优先；无 DOI 时按 标题归一 + 年份 ±1 判重。
+def dedupe(records, local_dois, local_titles, local_records=None):
+    """先按 DOI 分组，再把缺 DOI 的记录并入唯一的同题近年候选。"""
+    by_doi, by_title, uniq, dup, used = {}, {}, [], [], set()
+    local = {}
+    for r in local_records or []:
+        for field in ("title", "titleEn"):
+            if r.get(field):
+                local.setdefault(norm_title(r[field]), []).append(r)
 
-    同时标记 alreadyInLocalLibrary —— 已在本地库的仍保留（用于佐证研究现状），
-    但不占用新增推荐的 30 篇名额。
-    """
-    seen_doi, seen_title = {}, {}
-    uniq, dup = [], []
-    for r in records:
-        d = norm_doi(r.get("doi"))
-        nt = norm_title(r.get("title"))
-        hit = None
-        if d and d in seen_doi:
-            hit = seen_doi[d]
-        elif nt and nt in seen_title:
-            cand = seen_title[nt]
-            if abs((cand.get("year") or 0) - (r.get("year") or 0)) <= 1:
-                hit = cand
+    def compatible(a, b):
+        x, y = norm_doi(a.get("doi")), norm_doi(b.get("doi"))
+        if x and y:
+            return x == y
+        ya, yb = a.get("year"), b.get("year")
+        return bool(ya and yb and str(ya).isdigit() and str(yb).isdigit()
+                    and abs(int(ya) - int(yb)) <= 1)
+
+    for source in sorted(records, key=lambda x: not norm_doi(x.get("doi"))):
+        r = dict(source)
+        d, nt = norm_doi(r.get("doi")), norm_title(r.get("title"))
+        hit = by_doi.get(d)
+        if not d and nt:
+            matches = [x for x in by_title.get(nt, []) if compatible(x, r)]
+            if len(matches) == 1:
+                hit = matches[0]
         if hit is not None:
-            # 合并：补齐缺失字段，保留更完整的一条
+            old = hit.get("dateParts") or [hit.get("year")]
+            new = r.get("dateParts") or []
+            if len(new) > len(old) and new[:len(old)] == old:
+                hit["dateParts"] = new
             for k, v in r.items():
+                if k == "dateParts" and hit.get("year") and v and v[0] != hit["year"]:
+                    continue
                 if v and not hit.get(k):
                     hit[k] = v
-            if r.get("abstract") and not hit.get("abstract"):
+            if len(r.get("abstract") or "") > len(hit.get("abstract") or ""):
                 hit["abstract"] = r["abstract"]
-            dup.append({"title": r.get("title"), "source": r.get("source"), "keptAs": hit.get("id")})
+            hit["sources"] = sorted(set(hit["sources"] + [r.get("source") or "未知"]))
+            dup.append({"title": r.get("title"), "source": r.get("source"),
+                        "keptAs": hit["id"], "rule": "doi" if d else "title-year"})
             continue
-        r["id"] = make_id(d, r.get("title"))
-        r["alreadyInLocalLibrary"] = bool((d and d in local_dois) or (nt and nt in local_titles))
+        key = make_id(d, r.get("title"))
+        if key in used:
+            key += "-" + str(r.get("year") or 0)
+            base, i = key, 1
+            while key in used:
+                i += 1
+                key = base + "-" + str(i)
+        used.add(key)
+        r.update(id=key, doi=d, sources=[r.get("source") or "未知"])
+        title_hit = (nt in local_titles if local_records is None else
+                     any(compatible(r, item) for item in local.get(nt, [])))
+        r["alreadyInLocalLibrary"] = bool((d and d in local_dois) or title_hit)
         uniq.append(r)
         if d:
-            seen_doi[d] = r
+            by_doi[d] = r
         if nt:
-            seen_title[nt] = r
+            by_title.setdefault(nt, []).append(r)
     return uniq, dup
 
 
@@ -277,20 +306,18 @@ analysis research new novel result results experimental experiments""".split())
 
 
 def toks(s):
-    return [t for t in re.findall(r"[a-z0-9\-]+", (s or "").lower()) if len(t) > 2 and t not in STOP]
+    return list(dict.fromkeys(t for t in re.findall(r"[a-z0-9]+", (s or "").lower())
+                              if len(t) > 2 and t not in STOP))
 
 
 def coverage(terms, text):
-    """query 词项在文本中的覆盖率（0-1）。不做词形还原，靠词干前缀兜底。"""
+    """query 词项在文本中的覆盖率（0-1）。整词与常见词尾匹配。"""
     if not terms:
         return 0.0
-    text = (text or "").lower()
-    hit = 0
-    for t in terms:
-        if t in text:
-            hit += 1
-        elif len(t) > 4 and t[:5] in text:
-            hit += 1
+    words = text if isinstance(text, set) else set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+    # 只做保守词形变化，避免 car 命中 scar 或任意前五字母碰撞。
+    hit = sum(bool({t, t+"s", t+"es", t+"ed", t+"ing"} & words)
+              or (len(t)>4 and t.endswith("s") and t[:-1] in words) for t in terms)
     return hit / len(terms)
 
 
@@ -301,15 +328,16 @@ def score(r, qterms, scen_terms, moda_terms, plat_terms, obj_terms, cur_year):
     一篇 2013 年的陶瓷超声检测论文，或一篇葡萄病害的 UAV 多光谱论文，都可能命中
     四五个通用词而拿到 50+ 分相关度。这类条目靠两道闸门处理：
       * 平台词（uav / drone / aerial）缺失 —— 软降权，因为手持红外的论文方法仍可借鉴；
-      * 对象词（building / facade / concrete）缺失 —— 在校验环节直接硬性排除，
+      * 对象词（building / facade / concrete）缺失 —— 降低权重并仅作为候选，
         因为应用对象换了，结论不能迁移。
     """
     blob = " ".join([r.get("title") or "", r.get("abstract") or "", r.get("venue") or ""])
-    rel = coverage(qterms, blob)                       # 相关性
-    scen = coverage(scen_terms, blob)                  # 场景/任务匹配
-    moda = coverage(moda_terms, blob)                  # 数据模态匹配
-    plat = coverage(plat_terms, blob) if plat_terms else 1.0
-    obj = coverage(obj_terms, blob) if obj_terms else 1.0
+    words = set(re.findall(r"[a-z0-9]+", blob.lower()))
+    rel = coverage(qterms, words)                       # 相关性
+    scen = coverage(scen_terms, words)                  # 场景/任务匹配
+    moda = coverage(moda_terms, words)                  # 数据模态匹配
+    plat = coverage(plat_terms, words) if plat_terms else 1.0
+    obj = coverage(obj_terms, words) if obj_terms else 1.0
     has_abs = 1.0 if (r.get("abstract") or "").strip() else 0.35
     has_doi = 1.0 if r.get("doi") else 0.5
     evid = 0.6 * has_abs + 0.4 * has_doi               # 可核验证据质量
@@ -319,6 +347,7 @@ def score(r, qterms, scen_terms, moda_terms, plat_terms, obj_terms, cur_year):
     learn = 0.5 * rel + 0.5 * (1.0 if r.get("type") in ("article", "preprint", "journal-article") else 0.7)
 
     total = (30 * rel + 20 * max(rel, scen) + 15 * moda + 15 * learn + 10 * evid + 10 * time_s)
+    base_total = total
     penalties = []
     if plat_terms and plat == 0:
         total *= 0.45
@@ -344,6 +373,7 @@ def score(r, qterms, scen_terms, moda_terms, plat_terms, obj_terms, cur_year):
         "recency": round(time_s * 100),
         "total": round(total, 1),
         "penalties": penalties,
+        "penaltyMultiplier": round(total/base_total, 6) if base_total else 1,
         "breakdown": {
             "相关性30%": round(30 * rel, 1),
             "子方向匹配20%": round(20 * max(rel, scen), 1),
@@ -404,6 +434,21 @@ def access_of(r):
     return "unknown", ""
 
 
+def since_reason(record, since):
+    if not since:
+        return ""
+    parts = record.get("dateParts") or [record.get("year")]
+    try:
+        earliest = date(*(list(map(int, parts[:3])) + [1, 1])[:3])
+    except (TypeError, ValueError):
+        return "缺少有效出版日期，无法判断起始日"
+    if earliest >= since:
+        return ""
+    if len(parts) < 3 and earliest.year == since.year and (len(parts) == 1 or earliest.month == since.month):
+        return "出版日期精度不足，无法判断起始日"
+    return "早于检索起始日 " + since.isoformat()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("proj")
@@ -417,11 +462,17 @@ def main():
                     help="平台/载体词（如 uav drone aerial）。缺失只软降权，因为手持设备的方法仍可借鉴")
     ap.add_argument("--object", default="",
                     help="研究对象词（如 building facade concrete bridge）。完全未命中的条目"
-                         "在校验环节硬性排除：应用对象换了，结论不可迁移")
+                         "只进候选，不进正式推荐：应用对象换了，结论不可迁移")
     ap.add_argument("--limit", type=int, default=30, help="正式推荐上限，默认 30")
     ap.add_argument("--candidates", type=int, default=50, help="候选池上限，默认 50")
     ap.add_argument("--since", default="", help="只取该日期之后的论文，如 2019-01-01")
     a = ap.parse_args()
+    try:
+        since = date.fromisoformat(a.since) if a.since else None
+    except ValueError:
+        ap.error("--since 需要有效日期 YYYY-MM-DD")
+    if a.limit < 1 or a.candidates < 1:
+        ap.error("推荐上限和候选数量必须为正数")
 
     proj = os.path.abspath(a.proj)
     data_dir = os.path.join(proj, "data")
@@ -430,9 +481,11 @@ def main():
     # --- 本地库（用于去重与 alreadyInLocalLibrary）
     local_dois, local_titles = set(), set()
     lp = os.path.join(data_dir, "papers.json")
+    local_records = []
     if os.path.isfile(lp):
         # utf-8-sig：兼容记事本/PowerShell 存出的带 BOM 文件
-        for p in json.loads(io.open(lp, encoding="utf-8-sig").read()):
+        local_records = json.loads(Path(lp).read_text(encoding="utf-8-sig"))
+        for p in local_records:
             if p.get("doi"):
                 local_dois.add(norm_doi(p["doi"]))
             if p.get("title"):
@@ -441,6 +494,8 @@ def main():
     # 相关性词项取所有英文检索词的并集去重：多组检索词各自命中不同子方向，
     # 用并集才不会让"只在第三组词里出现"的好论文显得不相关。
     qterms = toks(" ".join(a.en))
+    if not qterms:
+        ap.error("英文检索词需至少一个有效主题词")
     scen_terms = toks(a.scenario) or qterms
     moda_terms = toks(a.modality) or qterms
     plat_terms = toks(a.platform)
@@ -451,7 +506,7 @@ def main():
     if plat_terms:
         print("平台词 %d 个：%s" % (len(plat_terms), " ".join(plat_terms)))
     if obj_terms:
-        print("对象词 %d 个：%s（完全未命中者将被硬性排除）" % (len(obj_terms), " ".join(obj_terms)))
+        print("对象词 %d 个：%s（未命中只进候选）" % (len(obj_terms), " ".join(obj_terms)))
 
     queries = list(a.en) + list(a.zh or [])
 
@@ -498,7 +553,7 @@ def main():
         print("建议：改用模式 A（仅本地分析），或稍后重试。", file=sys.stderr)
         sys.exit(2)
 
-    uniq, dups = dedupe(raw, local_dois, local_titles)
+    uniq, dups = dedupe(raw, local_dois, local_titles, local_records)
     print("\n原始命中 %d 条 → 跨源去重后 %d 条（合并 %d 条）" % (len(raw), len(uniq), len(dups)))
 
     for r in uniq:
@@ -520,6 +575,10 @@ def main():
     keep = []
     for r in uniq:
         t = r.get("title") or ""
+        reason = since_reason(r, since)
+        if reason:
+            excluded.append({"title": t, "reason": reason})
+            continue
         if BAD_TITLE.match(t) or r.get("isRetracted"):
             excluded.append({"title": t, "reason": "撤稿/关注声明/勘误类记录，不可作为研究依据"})
             continue
@@ -576,10 +635,10 @@ def main():
                             else "多样性上限或排序靠后")}
                 for r in candidates if r not in rec]
 
-    io.open(os.path.join(data_dir, "external_candidates.json"), "w", encoding="utf-8", newline="\n").write(
-        json.dumps(candidates, ensure_ascii=False, indent=1))
-    io.open(os.path.join(data_dir, "external.json"), "w", encoding="utf-8", newline="\n").write(
-        json.dumps(rec, ensure_ascii=False, indent=1))
+    Path(data_dir, "external_candidates.json").write_bytes(
+        json.dumps(candidates, ensure_ascii=False, indent=1).encode("utf-8"))
+    Path(data_dir, "external.json").write_bytes(
+        json.dumps(rec, ensure_ascii=False, indent=1).encode("utf-8"))
 
     session = {
         "researchQuery": " | ".join(a.en),
@@ -595,7 +654,10 @@ def main():
         "duplicateCount": len(dups),
         "validatedCandidateCount": len(pool),
         "recommendedCount": len(rec),
-        "localLibraryCount": len(local_dois),
+        "localLibraryCount": len(local_records),
+        "since": a.since,
+        "duplicateLog": dups,
+        "exclusionLog": excluded,
         "platformTerms": plat_terms,
         "objectTerms": obj_terms,
         "scenarioTerms": scen_terms,
@@ -607,15 +669,15 @@ def main():
             "候选不足时不补位，宁缺不造",
         ] + ([
             "平台词（%s）完全未命中的条目降权至 45%%，仅部分命中降权至 80%%" % " ".join(plat_terms),
-            "研究对象词（%s）完全未命中的条目硬性排除，单条理由记录在排除样例里" % " ".join(obj_terms),
+            "研究对象词（%s）未命中时保留为候选，不进入推荐" % " ".join(obj_terms),
         ] if plat_terms or obj_terms else []),
         "coverageLimitations": coverage_note(succeeded, failed),
-        "rejectedSample": rejected[:20],
+        "rejectedSample": rejected,
         "excludedCount": len(excluded),
         "excludedSample": excluded[:15],
     }
-    io.open(os.path.join(data_dir, "search_session.json"), "w", encoding="utf-8", newline="\n").write(
-        json.dumps(session, ensure_ascii=False, indent=1))
+    Path(data_dir, "search_session.json").write_bytes(
+        json.dumps(session, ensure_ascii=False, indent=1).encode("utf-8"))
 
     print("候选池 %d 篇 → 正式推荐 %d 篇（本地库命中 %d 篇已排除）"
           % (len(candidates), len(rec), len(candidates) - len(pool)))
@@ -638,7 +700,7 @@ def main():
 def reason_tally(excluded):
     """把排除理由归类计数，打印成一行，便于判断是哪道闸门在起作用。"""
     buckets = [
-        ("撤稿类", "撤稿"), ("跨年", "晚于当前年"), ("相关度低", "低于门槛"),
+        ("日期条件", "起始日"), ("撤稿类", "撤稿"), ("跨年", "晚于当前年"), ("相关度低", "低于门槛"),
     ]
     out = []
     for name, key in buckets:

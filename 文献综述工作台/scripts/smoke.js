@@ -177,49 +177,6 @@ if (hasView('external') && (A.EXT || []).length) {
 }
 if (!variants.length) console.log('  - 本项目没有方向/外部文献页，交互分支跳过');
 
-/* V4.0 实验室：五个标签页各跑一遍。默认状态只能覆盖第一页，
-   后面四页要是没进过渲染，出错了也发现不了。 */
-const LABD = A.LAB || null;
-if (LABD && (LABD.modules || []).length) {
-  const M = LABD.modules;
-  const m1 = M[0].id;
-  const m2 = (M[1] || M[0]).id;
-  const withAlgo = M.filter(m => (LABD.algorithms || []).some(a => (a.moduleIds || []).indexOf(m.id) >= 0));
-  const mA = (withAlgo[0] || M[0]).id;
-  const algOfM = (LABD.algorithms || []).filter(a => (a.moduleIds || []).indexOf(mA) >= 0)[0];
-  const fail0 = (LABD.failures || [])[0];
-  const ex0 = (LABD.exercises || [])[0];
-
-  variants.push(
-    ['lab 拆解地图', 'lab', () => { A.S.labTab = 'map'; A.S.labMod = m1; }],
-    ['lab 换模块', 'lab', () => { A.S.labTab = 'map'; A.S.labMod = m2; A.S.labStat = {}; A.S.labStat[m2] = '已验证'; A.S.labImp = {}; A.S.labImp[m2] = 5; }],
-    ['lab 建模与算法', 'lab', () => {
-      A.S.labTab = 'model'; A.S.labMod = mA;
-      A.S.labChoice = {}; if (algOfM) A.S.labChoice[mA] = algOfM.id;
-      A.S.labCheck = {}; A.S.labCheck[mA] = ['data', 'assume'];
-      A.S.labReason = {}; A.S.labReason[mA] = '冒烟测试写的一条理由';
-    }],
-    ['lab 原理到工程', 'lab', () => { A.S.labTab = 'impl'; A.S.labMod = mA; A.S.labLevel = '4'; }],
-    /* 没有候选算法的模块也要过一遍「建模与算法」：这条分支会去全量模块里找
-       "最近的有算法模块"，走的是没被上面几项覆盖的代码路径。 */
-    ['lab 无算法模块', 'lab', () => {
-      const noAlgo = M.filter(m => !(LABD.algorithms || []).some(a => (a.moduleIds || []).indexOf(m.id) >= 0));
-      A.S.labTab = 'model'; A.S.labMod = (noAlgo[0] || M[0]).id;
-      A.S.labChoice = {}; A.S.labCheck = {}; A.S.labReason = {};
-    }],
-    ['lab 实验与失败', 'lab', () => {
-      A.S.labTab = 'exp'; A.S.labMod = mA;
-      A.S.labFail = fail0 ? fail0.id : '';
-      A.S.labDiag = {}; A.S.labDiag.d = fail0 ? (fail0.keywords || []).slice(0, 3).join(' ') : '';
-    }],
-    ['lab 交互训练', 'lab', () => {
-      A.S.labTab = 'train'; A.S.labMode = 'guide';
-      A.S.labPick = {}; if (ex0 && ex0.options && ex0.options[0]) A.S.labPick[ex0.id] = ex0.options[0].id;
-    }],
-    ['lab 挑战模式', 'lab', () => { A.S.labTab = 'train'; A.S.labMode = 'challenge'; }],
-    ['lab 参考模式', 'lab', () => { A.S.labTab = 'train'; A.S.labMode = 'ref'; }]
-  );
-}
 for (const [name, view, setup] of variants) {
   setup();
   try {
@@ -232,7 +189,6 @@ for (const [name, view, setup] of variants) {
   }
 }
 A.S.dirSel = ''; A.S.dirCmp = []; A.S.extAccess = 'all'; A.S.extDir = '';
-A.S.labTab = 'map'; A.S.labLevel = '1'; A.S.labMode = 'guide'; A.S.labPick = {};
 
 /* ---------------- 导出函数 ---------------- */
 console.log('\n导出与计算：');

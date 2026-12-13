@@ -45,6 +45,7 @@ if (!src || !fs.existsSync(src)) {
   process.exit(1);
 }
 const ACT = process.argv[3] || 'year';
+const FIELD = ACT === 'band' ? 'bands' : ACT;
 const WANT = process.argv[4];
 
 const probe = `
@@ -61,6 +62,11 @@ window.addEventListener('load', function(){
         els = [].slice.call(document.querySelectorAll('[data-chip="${ACT}"]'));
         viaChip = els.length > 0;
       }
+      if (!els.length) {
+        els = [].slice.call(document.querySelectorAll('[data-facet="${FIELD}"]')).filter(function (el) {
+          return !/^(0|0 篇)$/.test((el.querySelector('b') || {}).textContent || '');
+        });
+      }
       log('可点元素数量（data-act=${ACT}' + (viaChip ? ' / data-chip' : '') + '）= ' + els.length);
       if (!els.length) {
         log('跳过：本页没有 ' + '${ACT}' + ' 这类可点元素（可能是设计如此，例如导读页）');
@@ -68,9 +74,9 @@ window.addEventListener('load', function(){
         return;
       }
       var t = els[els.length - 1];
-      log('目标元素 data-val = "' + t.dataset.val + '"');
-      var before = window.APP.S.filters['${ACT}'];
-      log('点击前 filters.${ACT} = ' + JSON.stringify(before));
+      log('目标元素 data-val = "' + (t.dataset.val ?? t.dataset.id) + '"');
+      var before = window.APP.S.filters['${FIELD}'];
+      log('点击前 filters.${FIELD} = ' + JSON.stringify(before));
       var nBefore = window.APP.filtered().length;
       t.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       setTimeout(function(){
@@ -78,9 +84,9 @@ window.addEventListener('load', function(){
            后面的 log 全部不执行、页面也没有 ✗，脚本就当成"通过"退 0。
            回调必须自己兜住异常，并明确记一条 ✗。 */
         try {
-          var after = window.APP.S.filters['${ACT}'];
+          var after = window.APP.S.filters['${FIELD}'];
           var list = window.APP.filtered();
-          log('点击后 filters.${ACT} = ' + JSON.stringify(after));
+          log('点击后 filters.${FIELD} = ' + JSON.stringify(after));
           log('筛选前 ' + nBefore + ' 篇 → 筛选后 ' + list.length + ' 篇');
           if (!after || !after.length) log('✗ 筛选状态没写入，点击没被接管');
           else if (!list.length) log('✗ 筛成 0 篇：data-val 与数据字段对不上（常见是把显示标签当取值）');

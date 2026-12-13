@@ -35,7 +35,7 @@ function bad(name, detail, fix) { fails.push({ name, detail, fix }); }
 function warn(name, detail) { warns.push({ name, detail }); }
 /* V4.7.1：没数据可查的项单独记，不再混进 oks。
    以前它走 ok('…','未提供（跳过）')，于是"没查"也被算进"N 项检查全绿"——
-   一个没有任何方向/外部文献/实验室的项目照样得到"全绿，可以交付"。 */
+   一个没有任何方向/外部文献的项目照样得到"全绿，可以交付"。 */
 function skip(name, detail) { skips.push({ name, detail }); }
 
 /* ---------------------------------------------------------------- 1. 样式基线 */
@@ -150,16 +150,12 @@ if (imgs) bad('禁止项', '存在 <img> 标签 ' + imgs.length + ' 处', '图�
 if (!imgs) ok('图表规范', '全部图表为内联 SVG，无位图');
 
 /* ---------------------------------------------------------------- 4. 注入顺序 */
-/* assets/lab.js 是工程实验室模块。V4.7 起该模块改为「用户自选」——
- * 没启用就不注入，产物里也不该有它。所以它不进固定顺序表，
- * 而是单独判断：产物里出现了 lab 视图，就必须有 lab.js；没有就不查。 */
 const ORDER = ['assets/katex.min.js', 'assets/charts.js', 'assets/ui.js', 'assets/app.core.js',
-  'src/views.js', 'src/tabs.js', 'assets/app.bind.js', 'assets/math.js'];
-const hasLabView = (() => {
-  const c = extractJSON(html, 'window.LIT_CONFIG=');   // 函数声明会提升，可提前调用
-  return !!(c && Array.isArray(c.views) && c.views.some(v => v && v.id === 'lab'));
-})();
-if (hasLabView) ORDER.splice(ORDER.indexOf('src/tabs.js'), 0, 'assets/lab.js');
+  'assets/views.base.js', 'src/views.js', 'assets/tabs.base.js', 'src/tabs.js', 'assets/workspace.js', 'assets/app.bind.js', 'assets/math.js'];
+if (/window\.LIT_LAB\s*=|VIEWS\.lab\s*=|assets\/lab\.js/.test(html) ||
+    extractJSON(html, 'window.LIT_CONFIG=')?.views?.some(v => v.id === 'lab')) {
+  bad('构建范围', '文件含停用模块', '使用当前 build.py 重新构建');
+} else ok('构建范围', '无停用模块');
 const pos = ORDER.map(f => html.indexOf('/* ==== ' + f + ' ==== */'));
 const missOrder = ORDER.filter((f, i) => pos[i] < 0);
 if (missOrder.length) {
@@ -407,6 +403,11 @@ else {
 if (!LANDSCAPE || !Array.isArray(LANDSCAPE.answers) || !LANDSCAPE.answers.length) skip('现状报告', '未提供（跳过，本项未查）');
 else {
   const ans = LANDSCAPE.answers;
+  const known = new Set((PAPERS || []).map(p=>p.id));
+  const invalidRows = ans.flatMap(a=>(a.rows||[]).filter(r=>r.ids!==undefined &&
+    (!Array.isArray(r.ids)||r.ids.length!==r.v||new Set(r.ids).size!==r.v||r.ids.some(id=>!known.has(id)))));
+  if(invalidRows.length) bad('统计回溯',invalidRows.length+' 组计数或文献编号不一致','重新运行 landscape.py 和 build.py');
+  else if(ans.every(a=>(a.rows||[]).every(r=>Array.isArray(r.ids)))) ok('统计回溯',ans.reduce((n,a)=>n+a.rows.length,0)+' 组计数与本地文献编号一致');
   const noCav = ans.filter(a => !a.caveat || !String(a.caveat).trim());
   const noHead = ans.filter(a => !a.headline || !String(a.headline).trim());
   if (noCav.length) {
@@ -455,182 +456,6 @@ if (noRowColor.length)
   warn('主题配色', '现状报告里这些问题的 rows 全部没有 color：' + noRowColor.join(', ')
     + '（像是早于配色的旧文件）', '重跑 scripts/landscape.py，或在 config.json 的 topics 里补 color 后重新生成');
 
-
-/* ---------------------------------------------------------------- 8. 工程思维实验室（V4.0）
- * 这一块查的不是"好不好看"，是"会不会教错"：
- *   - 引用了不存在的论文 → 页面上点开是空的，等于编造；
- *   - 学习单元缺某一级解释 → 学生看到的是结论，不是推导；
- *   - 决策题没有判定 → 变成了没有反馈的问卷；
- *   - 失败模式没有关键词 → 逆向诊断永远匹配不到。
- * 每条都必须真的能挡住一类错误，凑数的检查一律不加。
- */
-const LAB = extractJSON(html, 'window.LIT_LAB=');
-const hasLab = !!(LAB && Array.isArray(LAB.modules) && LAB.modules.length);
-const PAPER_IDS = new Set((PAPERS || []).map(p => p.id));
-const EXT_IDS = new Set((Array.isArray(EXTERNAL) ? EXTERNAL : []).map(e => e.id));
-const refOK = id => PAPER_IDS.has(id) || EXT_IDS.has(id);
-
-if (!hasLab) {
-  skip('实验室数据', '未提供（跳过，本项未查）');
-} else {
-  const MODS = LAB.modules || [];
-  const ALGS = LAB.algorithms || [];
-  const UNITS = LAB.learning || [];
-  const EXPS = LAB.experiments || [];
-  const FAILS = LAB.failures || [];
-  const EXCS = LAB.exercises || [];
-  const MOD_IDS = new Set(MODS.map(m => m.id));
-
-  /* --- 8.1 模块：必填项 + id 唯一 + 依赖合法 --- */
-  const REQ_MOD = ['id', 'title', 'layer', 'cat', 'problemStatement', 'whyNeeded',
-    'inputRequirements', 'outputDefinition', 'prerequisites', 'mathQuestions',
-    'dependencies', 'importance', 'implementationRisks', 'validationCriteria', 'relatedPaperIds'];
-  const lackMod = [];
-  const seen = new Set();
-  MODS.forEach((m, i) => {
-    REQ_MOD.forEach(k => {
-      if (m[k] === undefined || m[k] === null || m[k] === '') lackMod.push(`#${i + 1}(${m.id || '?'}) 缺 ${k}`);
-    });
-    if (seen.has(m.id)) lackMod.push('重复 id：' + m.id);
-    seen.add(m.id);
-    if (!Array.isArray(m.mathQuestions) || !m.mathQuestions.length) lackMod.push((m.id || '?') + ' 没有数学问题（这层是最容易被跳过的一层）');
-    if (!Array.isArray(m.validationCriteria) || !m.validationCriteria.length) lackMod.push((m.id || '?') + ' 没有验证判据');
-    (m.dependencies || []).forEach(d => {
-      if (!MOD_IDS.has(d)) lackMod.push((m.id || '?') + ' 依赖的 ' + d + ' 不存在');
-      if (d === m.id) lackMod.push((m.id || '?') + ' 依赖了自己');
-    });
-  });
-  if (!LAB.profile || !LAB.profile.researchGoal) lackMod.push('profile.researchGoal 未填写（没有研究目标，拆解就没有依据）');
-  if (lackMod.length) {
-    bad('模块拆解', '共 ' + lackMod.length + ' 处：' + lackMod.slice(0, 5).join('；'),
-      '模块是这一页的骨架，缺项会让下方十项说明出现"—"');
-  } else {
-    ok('模块拆解', MODS.length + ' 个模块，依赖与必填项齐全');
-  }
-
-  /* profile 里的项目标签必须由数据自己带（facts），不能靠页面写死「阶段」「基础」。
-     旧字段留着不会报错，但页面已经不渲染了 —— 提醒一句，免得以为丢了内容。 */
-  const legacyProf = ['projectStage', 'mode', 'userKnowledgeLevel']
-    .filter(k => LAB.profile && Object.prototype.hasOwnProperty.call(LAB.profile, k));
-  if (legacyProf.length) {
-    warn('项目标签', 'profile 里还有旧字段 ' + legacyProf.join(' / ') + '，页面不再渲染',
-      '改成 profile.facts: [{k:"阶段", v:"…"}]，标签由项目自己写（见 08 契约 2.1）');
-  }
-
-  /* --- 8.2 论文引用必须落在真实存在的条目上 --- */  const bogus = [];
-  const pushRef = (where, ids) => (ids || []).forEach(id => { if (!refOK(id)) bogus.push(where + ' → ' + id); });
-  MODS.forEach(m => pushRef(m.id, m.relatedPaperIds));
-  ALGS.forEach(a => pushRef(a.id, a.relatedPaperIds));
-  // evidence 允许写成单个对象或对象数组（数据契约里两种都合法）
-  const evArr = x => (!x ? [] : Array.isArray(x) ? x : [x]);
-  UNITS.forEach(u => {
-    pushRef(u.id, u.paperIds);
-    evArr(u.evidence).forEach(e => pushRef(u.id, (e && e.refs) || []));
-  });
-  EXPS.forEach(e => pushRef(e.id, e.paperIds));
-  FAILS.forEach(f => pushRef(f.id, f.paperIds));
-  EXCS.forEach(q => (q.options || []).forEach(o => pushRef(q.id, o.refs)));
-  (LAB.profile && LAB.profile.questions || []).forEach(q => pushRef('profile.questions', q.refs));
-  if (bogus.length) {
-    bad('实验室引用', bogus.length + ' 处指向本库不存在的条目：' + bogus.slice(0, 4).join('；'),
-      '这些点开会是空的。删掉，或改成 knowledgeGap 让学生去外部文献页补检');
-  } else {
-    ok('实验室引用', '全部论文引用都能在本库点开（' + (PAPER_IDS.size + EXT_IDS.size) + ' 条可选）');
-  }
-
-  /* --- 8.3 算法：归属模块、分层、证据分级 --- */
-  const algErr = [];
-  const TIERS = ['learn', 'quick', 'fit', 'research'];
-  const LEVELS = ['paper', 'inference', 'doc', 'ai', 'spec'];
-  ALGS.forEach(a => {
-    if (!(a.moduleIds || []).length) algErr.push((a.id || '?') + ' 没有归属模块，页面上永远不显示');
-    (a.moduleIds || []).forEach(mid => { if (!MOD_IDS.has(mid)) algErr.push((a.id || '?') + ' 归属的模块 ' + mid + ' 不存在'); });
-    if (TIERS.indexOf(a.tier) < 0) algErr.push((a.id || '?') + ' 的 tier=' + a.tier + ' 不在 ' + TIERS.join('/'));
-    if (!a.evidence || LEVELS.indexOf(a.evidence.level) < 0) algErr.push((a.id || '?') + ' 缺证据分级（level 必须是 ' + LEVELS.join('/') + '）');
-    if (!(a.limitations || []).length) algErr.push((a.id || '?') + ' 没有写限制（只写优点的算法推荐等于广告）');
-    if (!a.requires || typeof a.requires !== 'object') algErr.push((a.id || '?') + ' 缺 requires（适用性自检靠它判硬条件）');
-  });
-  /* expectsAlgorithms:false 的模块本来就不是"选算法"的层（问题定义、可辨识性分析、
-     系统集成），没有候选算法是对的，不该报警。 */
-  const noAlg = MODS.filter(m => m.expectsAlgorithms !== false
-    && !ALGS.some(a => (a.moduleIds || []).indexOf(m.id) >= 0)).map(m => m.id);
-  if (algErr.length) bad('实验室算法', algErr.slice(0, 5).join('；'), '算法必须能落到模块、能分级、能说清限制');
-  else ok('实验室算法', ALGS.length + ' 个，分层与证据分级齐全');
-  if (noAlg.length) warn('实验室算法', noAlg.length + ' 个模块没有候选算法（' + noAlg.join('、') + '），页面上会提示去外部补检');
-
-  /* --- 8.4 学习单元：四级解释缺一不可 --- */
-  const unitErr = [];
-  const LV = ['intuition', 'math', 'solve', 'numeric'];
-  const PRIOS = ['P0', 'P1', 'P2', 'P3'];
-  UNITS.forEach(u => {
-    if (!MOD_IDS.has(u.moduleId)) unitErr.push((u.id || '?') + ' 挂在不存在的模块 ' + u.moduleId);
-    LV.forEach(k => {
-      const v = u.levels && u.levels[k];
-      if (!v || String(v).trim().length < 20) unitErr.push((u.id || '?') + ' 的 ' + k + ' 级解释缺失或过短');
-    });
-    if (PRIOS.indexOf(u.priority) < 0) unitErr.push((u.id || '?') + ' 的 priority 不在 P0–P3');
-    if (!(u.evidence || []).length) unitErr.push((u.id || '?') + ' 没有证据分级（不许裸结论）');
-    if (!(u.practiceTasks || []).length) unitErr.push((u.id || '?') + ' 没有动手练习，掌握度无从判断');
-  });
-  if (unitErr.length) {
-    bad('学习单元', unitErr.slice(0, 5).join('；'),
-      '四级解释少一级，学生就只能看到结论；证据分级缺失等于把推测当事实');
-  } else {
-    ok('学习单元', UNITS.length + ' 个，四级解释齐备且都有证据分级');
-  }
-
-  /* --- 8.5 实验与失败模式 --- */
-  const expErr = [];
-  EXPS.forEach(e => {
-    ['hypothesis', 'failureCriteria', 'reproducibility'].forEach(k => {
-      if (!e[k] || !String(e[k]).trim()) expErr.push((e.id || '?') + ' 缺 ' + k);
-    });
-    if (!(e.metrics || []).length) expErr.push((e.id || '?') + ' 没有评价指标');
-    if (!(e.baseline || []).length) expErr.push((e.id || '?') + ' 没有基线（没有基线就没有可比性）');
-    (e.moduleIds || []).forEach(mid => { if (!MOD_IDS.has(mid)) expErr.push((e.id || '?') + ' 挂在不存在的模块 ' + mid); });
-  });
-  const failErr = [];
-  FAILS.forEach(f => {
-    if (!(f.keywords || []).length) failErr.push((f.id || '?') + ' 没有 keywords，逆向诊断永远匹配不到');
-    if (!(f.diagnosis || []).length) failErr.push((f.id || '?') + ' 没有诊断步骤（只说"可能错了"没有用）');
-    if (!(f.causes || []).length) failErr.push((f.id || '?') + ' 没有可能原因');
-  });
-  if (expErr.length || failErr.length) {
-    bad('实验与失败', (expErr.concat(failErr)).slice(0, 5).join('；'),
-      '没有失败判据的实验不算设计；没有诊断步骤的失败模式只能吓人');
-  } else {
-    ok('实验与失败', EXPS.length + ' 个实验方案 / ' + FAILS.length + ' 条失败模式');
-  }
-
-  /* --- 8.6 决策题：必须有判定与解释 --- */
-  const qErr = [];
-  const VERD = ['good', 'partial', 'wrong'];
-  EXCS.forEach(q => {
-    const opts = q.options || [];
-    if (opts.length < 2) qErr.push((q.id || '?') + ' 选项少于 2 个');
-    opts.forEach(o => {
-      if (VERD.indexOf(o.verdict) < 0) qErr.push((q.id || '?') + '/' + (o.id || '?') + ' 缺 verdict');
-      if (!o.why || String(o.why).trim().length < 10) qErr.push((q.id || '?') + '/' + (o.id || '?') + ' 没有解释');
-    });
-    if (q.moduleId && !MOD_IDS.has(q.moduleId)) qErr.push((q.id || '?') + ' 挂在不存在的模块 ' + q.moduleId);
-  });
-  if (qErr.length) {
-    bad('科研决策题', qErr.slice(0, 5).join('；'),
-      '题目没有判定与解释，就只是问卷；学员得不到任何反馈');
-  } else {
-    const nGood = EXCS.filter(q => (q.options || []).some(o => o.verdict === 'good')).length;
-    ok('科研决策题', EXCS.length + ' 题，' + nGood + ' 题有可判为"方向正确"的选项');
-  }
-
-  /* --- 8.7 条件假设：必须显式写出"哪些判断是假设" --- */
-  const asm = (LAB.profile && LAB.profile.assumptions) || [];
-  if (!asm.length) {
-    warn('条件假设', 'profile.assumptions 为空：读者会以为所有判断都已被证实',
-      '缺数据时形成的拆解必须标注哪些属于条件假设');
-  } else {
-    ok('条件假设', asm.length + ' 条已显式标注');
-  }
-}
 
 /* ---------------------------------------------------- 8.8 编号对照（S1、S2…）
  * 技术环节在 config.json 里是有序的，图谱页自然会用 S1/S2 当行头、列头。
@@ -702,7 +527,7 @@ const shellHtml = html.replace(/<script[^>]*>(?=[\s\S]{0,800}window\.LIT_)[\s\S]
 const aiHit = AI_TELL.filter(w => shellHtml.indexOf(w) >= 0);
 if (aiHit.length) {
   bad('文案腔调', '出现 ' + aiHit.length + ' 处 AI 味套话：' + aiHit.join('、'),
-    '换成具体的话，或者直接删掉。真实论文里几乎不出现这些词，出现就说明是模型在替读者总结（见铁律 13、§4.1 反面清单）；'
+    '换成具体的话，或者直接删掉。真实论文里几乎不出现这些词，出现就说明是模型在替读者总结（见铁律 13、`4.1 反面清单）；'
     + '如果确实要保留，请确认它在讲一个具体事实，而不是在收尾');
 }
 

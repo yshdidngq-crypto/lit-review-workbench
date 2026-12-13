@@ -1,7 +1,7 @@
-# demo · 参考实现
+# RGBFusion · V5.2
 
-24 篇真实论文（取自红外与可见光图像融合的精读汇编），**十个视图全部实现**。
-**不确定怎么写的时候，抄这里。**
+24 篇本地论文、29 篇外部推荐、查新结果和 12 个视图。双击 `dist/RGBFusion_文献工作台.html` 即可使用。
+本示例直接使用通用视图与详情标签。新项目请改用独立的 `lsKey` 并移除 `legacyLsKeys`。
 
 ```bash
 # 在 Skill 根目录执行（顺序不能乱：landscape/link 要在 build 之前）
@@ -52,36 +52,5 @@ python scripts/discover.py demo --en "uav multimodal image registration thermal 
 **你自己做项目时，第一件事就是统计 `relevance` 的分位数，再定 `bands.min`。**
 判据：定完之后，最高档不该是空的，最低档也不该是空的，中间三档大致均匀。
 
----
 
-## 另一个细节：阈值不要写死在 views.js 里
-
-`demo/src/views.js` 的 `dash` 视图是这样取阈值的：
-
-```js
-const BANDS = (cfg.bands || []).slice().sort((a, b) => b.min - a.min);
-const tCore = (BANDS[0] || { min: 85 }).min;
-const tHigh = (BANDS[1] || BANDS[0] || { min: 70 }).min;
-```
-
-而不是 `p.relevance >= 85`。这样配置一改，KPI 文案里的「≥85」也跟着变，
-不会出现"文案写着 85、实际按 60 判定"的自相矛盾。
-
-同理，档位归属用 `bandNameOf(p.relevance)` 实时算，不要依赖 `papers.json` 里是否预存了 `band` 字段
-——数据一旦重评分，预存的 `band` 就过期了。
-
----
-
-## 文件
-
-```
-demo/
-├── config.json        6 类主题 / 10 个技术环节 / 5 档评分 / 4 个预设
-├── data/
-│   ├── papers.json    24 篇，六个必填字段 + 完整长文本
-│   └── meta.json      数据质量声明与薄弱环节
-├── src/
-│   ├── views.js       6 个视图
-│   └── tabs.js        6 个详情标签
-└── dist/              构建产物（跑 build.py 后生成）
-```
+`features.deriveBands` 启用后，构建脚本在内存中按阈值更新相关性档位，原始值保留在 `sourceBand`，不会改写 `papers.json`。

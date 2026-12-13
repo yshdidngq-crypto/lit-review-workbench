@@ -17,7 +17,9 @@
     "VTUAV",
     "RGBT234"
   ],
-  "lsKey": "lit-demo-rgbfusion-v1",
+  "lsKey": "lit-example-data-only",
+  "features": { "deriveBands": true },
+  "legacyLsKeys": ["lit-demo-rgbfusion-v1"],
   "topics": [
     {
       "id": "T1",

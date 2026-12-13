@@ -24,11 +24,8 @@ const LAND = window.LIT_LANDSCAPE || null;      // 研究现状报告（8 问）
 const DIRS = window.LIT_DIRECTIONS || [];       // 研究方向树
 const EXT = window.LIT_EXTERNAL || [];          // 外部推荐文献
 const EXT_CAND = window.LIT_EXTERNAL_CANDIDATES || [];  // 候选池（用于解释"为什么它没被推荐"）
+const NOVELTY = window.LIT_NOVELTY || null;
 const SESSION = window.LIT_SESSION || null;     // 检索会话记录
-/* V4.0 科研工程思维实验室。用户产生的状态（选择、笔记、掌握度、重要性调整）
-   一律只进 S 并落 localStorage，绝不写回 lab.json —— 重新生成内容时不能覆盖人的判断。 */
-const LAB = window.LIT_LAB || null;
-const NOVELTY = window.LIT_NOVELTY || null;   // V4.10 查新：方案 vs 已有工作
 
 const TOPICS = {};          // id -> 名称
 const TOPIC_META = {};      // id -> 完整定义
@@ -51,7 +48,7 @@ const STAGE_NAME = {};
 STAGES.forEach(s => { STAGE_NAME[s.id] = s.name; });
 
 const STATUS = CFG.statuses || ['未阅读', '待阅读', '正在阅读', '已初读', '已精读', '暂时跳过'];
-const BANDS = CFG.bands || [
+const BANDS = CFG.bands?.length ? [...CFG.bands].sort((a,b)=>b.min-a.min) : [
   { min: 85, name: '核心相关', color: '#c0392b', action: '优先精读' },
   { min: 70, name: '高度相关', color: '#d97706', action: '列入必读' },
   { min: 50, name: '中度相关', color: '#2f6feb', action: '补充理解' },
@@ -78,6 +75,7 @@ P.forEach(p => { BY[p.id] = p; });
    用 kind 字段区分，抽屉据此决定显示哪一套标签。 */
 EXT.forEach(e => { e.kind = 'external'; if (!BY[e.id]) BY[e.id] = e; });
 
+EXT_CAND.forEach(e=>{if(!BY[e.id]) BY[e.id]={...e,kind:'external'};});
 const DIR_BY = {};
 DIRS.forEach(d => { DIR_BY[d.id] = d; });
 const EXT_BY = {};
@@ -85,6 +83,8 @@ EXT.forEach(e => { EXT_BY[e.id] = e; });
 
 /* ------------------------------------------------------------------ 状态层 */
 const LS_KEY = CFG.lsKey || 'lit-workbench-v1';
+// 旧键只读，项目标识不变，便于导入先前的进度备份。
+const STORAGE_KEY = LS_KEY + ':review-v52';
 
 function defaultFilters() {
   return {
@@ -94,6 +94,7 @@ function defaultFilters() {
   };
 }
 const S = {
+  decisions: {}, collections: [],
   view: 'dash',
   filters: defaultFilters(),
   sort: 'priority',
@@ -116,51 +117,30 @@ const S = {
   extAccess: 'all',    // 外部文献访问状态筛选：all | open_access | paywalled | unknown
   extDir: '',          // 外部文献按方向筛选（'' = 全部）
   extSort: 'total',    // 外部文献排序：total | relevance | recency | citations
-  extW: CFG.extScoreWeights || { relevance: 30, subdirection: 20, dataScenario: 15, learning: 15, evidence: 10, recency: 10 },
-  /* ---- V4.0 科研工程思维实验室 ---- */
-  labTab: 'map',       // map | model | impl | exp | train
-  labMod: '',          // 当前选中的项目模块 id
-  labAlgo: '',         // 建模页当前对比的算法 id（'' = 不单独选）
-  labLevel: '1',       // 四级解释展开到第几级：1 直觉 / 2 数学 / 3 求解 / 4 数值工程
-  labMode: 'guide',    // 学习模式：guide 引导 | ref 参考 | challenge 挑战
-  labStat: {},         // 模块实现状态 模块id -> 未开始|进行中|已验证
-  labImp: {},          // 用户调整过的模块重要性 模块id -> 1..5
-  labDepOff: {},       // 用户移除的依赖 模块id -> [depId]
-  labChoice: {},       // 算法选择记录 模块id -> 算法id
-  labCheck: {},        // 适用性自检勾选 模块id -> [检查项id]
-  labReason: {},       // 选择理由 模块id -> 文本
-  labNote: {},         // 学习笔记 单元/模块id -> 文本
-  labPick: {},         // 决策题作答 题目id -> 选项id
-  labMastery: {},      // 掌握度 学习单元id -> none|seen|explain|derive|verified|variant
-  labPrio: {},         // 用户调整的优先级 单元id -> P0..P3
-  labFail: '',         // 失败分析页当前展开的失败模式 id
-  labDiag: {},         // 逆向诊断输入（按题目 id 存文本，必须是对象，否则写不进去）
-  labExpLog: {},       // 实验实测记录 实验id -> 文本
-  labChallenge: {},    // 挑战模式下用户先写下的分析方案 题目id -> 文本
+  extW: defaultExternalWeights(),
 };
 
 function statusOf(id) { return S.status[id] || '未阅读'; }
 
 function saveState() {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify({
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
       filters: S.filters, sort: S.sort, mode: S.mode, theme: S.theme,
       notes: S.notes, status: S.status, star: S.star, weights: S.weights, cmp: S.cmp,
-      reviewDone: S.reviewDone,
+      reviewDone: S.reviewDone, decisions:S.decisions, collections:S.collections,
       dirSel: S.dirSel, dirCmp: S.dirCmp, dirFav: S.dirFav, dirSort: S.dirSort,
       extAccess: S.extAccess, extDir: S.extDir, extSort: S.extSort, extW: S.extW,
-      /* V4.0：用户产生的教学状态 */
-      labTab: S.labTab, labMod: S.labMod, labAlgo: S.labAlgo, labLevel: S.labLevel, labMode: S.labMode,
-      labStat: S.labStat, labImp: S.labImp, labDepOff: S.labDepOff, labChoice: S.labChoice,
-      labCheck: S.labCheck, labReason: S.labReason, labNote: S.labNote, labPick: S.labPick,
-      labMastery: S.labMastery, labPrio: S.labPrio, labDiag: S.labDiag,
-      labExpLog: S.labExpLog, labChallenge: S.labChallenge,
     }));
-  } catch (e) { /* 隐私模式下可能失败，不影响使用 */ }
+    return true;
+  } catch (e) {
+    const warn=document.getElementById('saveAlert');
+    if(warn) warn.hidden=false;
+    return false;
+  }
 }
 function loadState() {
   try {
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LS_KEY);
     if (!raw) return;
     const o = JSON.parse(raw);
     Object.assign(S.filters, o.filters || {});
@@ -171,6 +151,7 @@ function loadState() {
     if (o.weights) S.weights = o.weights;
     S.cmp = o.cmp || [];
     S.reviewDone = o.reviewDone || {};
+    S.decisions = o.decisions || {}; S.collections = o.collections || [];
     /* V3.0：旧备份里没有这些键，缺失时保持默认值 */
     if (o.dirSel) S.dirSel = o.dirSel;
     S.dirCmp = o.dirCmp || []; S.dirFav = o.dirFav || {};
@@ -179,14 +160,6 @@ function loadState() {
     if (typeof o.extDir === 'string') S.extDir = o.extDir;
     if (o.extSort) S.extSort = o.extSort;
     if (o.extW) S.extW = o.extW;
-    /* V4.0：缺键时保持默认，不把旧备份判为损坏 */
-    ['labTab', 'labMod', 'labAlgo', 'labLevel', 'labMode'].forEach(k => {
-      if (typeof o[k] === 'string') S[k] = o[k];
-    });
-    ['labStat', 'labImp', 'labDepOff', 'labChoice', 'labCheck', 'labReason', 'labNote',
-      'labPick', 'labMastery', 'labPrio', 'labDiag', 'labExpLog', 'labChallenge'].forEach(k => {
-      if (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k])) S[k] = o[k];
-    });
   } catch (e) { /* 状态损坏则忽略，用默认值 */ }
 }
 
@@ -202,6 +175,9 @@ function rootsOf() { return DIRS.filter(d => !d.parentId || d.level === 1); }
 function dirFaved(id) { return !!S.dirFav[id]; }
 
 /** 外部文献的六维加权总分。权重可在页面上调，因此必须实时算而不是读死数据。 */
+function defaultExternalWeights(){
+  return {...(CFG.extScoreWeights || {relevance:30,subdirection:20,dataScenario:15,learning:15,evidence:10,recency:10})};
+}
 function extTotal(e) {
   const s = e.score || {};
   const w = S.extW || {};
@@ -215,22 +191,28 @@ function extTotal(e) {
   ];
   let sum2 = 0, wsum = 0;
   part.forEach(([v, ww]) => { if (ww) { sum2 += v * ww / 100; wsum += ww; } });
-  return wsum ? round1(sum2 * 100 / wsum) : 0;
+  const multiplier = s.penaltyMultiplier ?? 1;
+  return wsum ? round1(sum2 * 100 / wsum * multiplier) : 0;
 }
 function round1(v) { return Math.round(v * 10) / 10; }
 
 /* ------------------------------------------------------------------ 筛选层 */
-function matchText(p, q) {
-  if (!q) return true;
-  const hay = [p.title, p.titleEn, p.authors, p.keywords, p.overview, p.method, p.venue,
-    (p.datasets || []).join(' '), Object.values(p.tags || {}).flat().join(' ')].join(' ').toLowerCase();
-  return q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.indexOf(w) >= 0);
+const searchText = new WeakMap();
+function matchText(p,q) {
+  if(!q) return true;
+  if(!searchText.has(p)) searchText.set(p,[p.id,p.title,p.titleEn,p.authors,p.keywords,p.doi,p.venue,p.year,
+    p.overview,p.method,p.data,p.conclusion,p.datasets,p.metrics, Object.values(p.tags||{}).flat()]
+    .join(' ').normalize('NFKC').toLowerCase());
+  const hay=searchText.get(p);
+  return q.normalize('NFKC').toLowerCase().trim().split(/\s+/).every(w=>hay.includes(w));
 }
 
 function filtered(base) {
   const f = S.filters;
   const src = base || P;
   return src.filter(p => {
+    if (f.onlyStar && !S.star[p.id]) return false;
+    if (f.decision && (S.decisions[p.id]?.state || '待筛')!==f.decision) return false;
     if (!matchText(p, f.q)) return false;
     if (f.topic.length && f.topic.indexOf(p.topic) < 0) return false;
     if (f.year.length && f.year.indexOf(String(p.year)) < 0) return false;
@@ -240,7 +222,7 @@ function filtered(base) {
     if ((p.relevance || 0) < f.relMin) return false;
     if ((p.learning || 0) < f.learnMin) return false;
     if ((p.difficulty || 0) < f.diffMin || (p.difficulty || 0) > f.diffMax) return false;
-    if (f.bands.length && f.bands.indexOf(p.band) < 0) return false;
+    if (f.bands.length && f.bands.indexOf(bandOf(p.relevance).name) < 0) return false;
     for (const dim of EXTRA) {
       const want = (f.extra && f.extra[dim.key]) || [];
       if (want.length) {
@@ -272,6 +254,7 @@ function sortPapers(arr, key) { return arr.slice().sort(SORTS[key] || SORTS.prio
 function activeFilterCount() {
   const f = S.filters; let n = 0;
   n += f.topic.length + f.year.length + f.dl.length + f.status.length + f.stage.length + f.bands.length;
+  if(f.onlyStar)n++; if(f.decision)n++;
   if (f.q) n++;
   if (f.relMin) n++; if (f.learnMin) n++;
   if (f.diffMin > 1 || f.diffMax < 5) n++;
@@ -291,7 +274,7 @@ function toggleIn(key, val) {
   const a = S.filters[key];
   const i = a.indexOf(val);
   if (i >= 0) a.splice(i, 1); else a.push(val);
-  S.page = 1; render();
+  S.page = 1; saveState(); render();
 }
 
 function applyPreset(id) {
@@ -299,7 +282,7 @@ function applyPreset(id) {
   if (!pre) return;
   S.filters = Object.assign(defaultFilters(), JSON.parse(JSON.stringify(pre.set || {})));
   S.page = 1;
-  go('db');
+  saveState(); go('db');
   toast('已应用预设：' + pre.label);
 }
 
@@ -327,12 +310,14 @@ function placeholder(name) {
 
 function go(view) {
   S.view = view;
+  document.body?.classList.remove('menu-open');
   document.querySelectorAll('#nav button').forEach(b => {
     const on = b.dataset.view === view;
     b.classList.toggle('on', on);
     // 读屏与键盘用户靠 aria-current 知道当前在哪一页
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
   const t = VIEW_TITLE[view] || [view, ''];
   const el = document.getElementById('viewTitle'); if (el) el.textContent = t[0];
   const sub = document.getElementById('viewSub'); if (sub) sub.textContent = t[1] || '';
@@ -345,6 +330,8 @@ function render() {
   const host = document.getElementById('view');
   if (!host) return;
   try {
+    S.weightsOpen = !!document.getElementById('weights')?.open;
+    S.moreFilters = !!document.getElementById('moreFilters')?.open;
     host.innerHTML = renderView(S.view);
   } catch (e) {
     host.innerHTML = `<div class="card"><div class="card-h"><h3>渲染失败</h3></div>
@@ -362,22 +349,27 @@ function render() {
 
 function updateChrome() {
   const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
-  set('side-count', P.length + ' 篇');
+  set('side-count', '本地库 · ' + P.length + ' 篇');
+  const reset = document.getElementById('btnReset');
+  if(reset) reset.hidden = !activeFilterCount() || !['dash','db','map','cmp','decide'].includes(S.view);
+  const field = document.getElementById('globalSearch');
+  if(field && field.value!==S.filters.q) field.value=S.filters.q;
+  const view=document.getElementById('view');
+  if(view) view.dataset.route=S.view;
   // V4.6.1：side-gen（"生成于…"）随骨架一起移除，set 找不到节点会静默跳过，
   // 老版本骨架仍兼容。生成时间留在 meta.json 里，不再上页面。
   // 导航上的计数：只有 config 里标了 count:true 的视图才会生成计数节点，
   // set() 找不到节点会静默跳过，所以这里不需要判断视图有没有配。
   set('nav-c-dash', P.length);
   set('nav-c-db', filtered().length);
-  set('nav-c-prog', P.filter(p => ['已初读', '已精读'].indexOf(statusOf(p.id)) >= 0).length);
+  set('nav-c-prog', reviewPool.filter(hasProgress).length);
+  set('nav-c-screen', reviewPool.filter(p=>decisionOf(p.id)==='待筛').length);
   set('nav-c-explore', DIRS.length);
   set('nav-c-external', EXT.length);
 }
 
 /* ------------------------------------------------------------------ 详情抽屉 */
-let drawerId = null;
-// 关闭抽屉后把焦点还给刚才那个按钮，否则键盘用户会被丢回页面顶部
-let lastFocus = null;
+let drawerId = null, lastFocus = null;
 
 function openDrawer(id) {
   drawerId = id;
@@ -395,7 +387,8 @@ function openDrawer(id) {
         <h3 style="margin:0;font-size:15px;line-height:1.45">${esc(p.title)}</h3>
         ${p.titleEn ? `<div class="tiny muted" style="margin-top:4px">${esc(p.titleEn)}</div>` : ''}
       </div>
-      <button class="btn ghost sm" id="drawerClose" type="button" aria-label="关闭详情">✕</button>
+      <button class="btn sm" data-act="star" data-val="${esc(p.id)}">${S.star[p.id]?'★ 已收藏':'☆ 收藏'}</button>
+      <button class="btn ghost sm" aria-label="关闭详情" id="drawerClose">✕</button>
     </div>
     <div class="tiny muted" style="margin-top:8px;display:flex;gap:12px;flex-wrap:wrap">
       <span>${esc(dash(p.year))}</span><span>${esc(dash(p.venue))}</span>
@@ -406,13 +399,12 @@ function openDrawer(id) {
     </div>`;
   body.innerHTML = '';
   const dw = document.getElementById('drawer');
-  lastFocus = document.activeElement;
+  if (!dw.classList.contains('on')) lastFocus = document.activeElement;
   dw.classList.add('on');
-  dw.setAttribute('aria-hidden', 'false');
+  dw.setAttribute('aria-hidden','false');
   document.getElementById('drawerMask').classList.add('on');
+  document.getElementById('drawerClose')?.focus();
   showTab(tabs[0] ? tabs[0].id : null);
-  const closeBtn = document.getElementById('drawerClose');
-  if (closeBtn) closeBtn.focus();
 }
 
 function showTab(tabId) {
@@ -420,17 +412,18 @@ function showTab(tabId) {
   document.querySelectorAll('#drawerHead [data-dtab]').forEach(b => b.classList.toggle('on', b.dataset.dtab === tabId));
   const body = document.getElementById('drawerBody');
   const fn = (window.TABS || {})[tabId];
+  body.scrollTop = 0;
   body.innerHTML = fn ? fn(p, CFG) : `<div class="empty">该标签未实现</div>`;
 }
 
 function closeDrawer() {
   const dw = document.getElementById('drawer');
   dw.classList.remove('on');
-  dw.setAttribute('aria-hidden', 'true');
+  lastFocus?.focus?.();
+  lastFocus = null;
+  dw.setAttribute('aria-hidden','true');
   document.getElementById('drawerMask').classList.remove('on');
   drawerId = null;
-  if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
-  lastFocus = null;
 }
 
 /* ------------------------------------------------------------ 单篇笔记导出
@@ -498,7 +491,7 @@ function exportNote(id) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = noteFileName(p);
-  a.click();
+  offerExport(a,blob);
   toast('已导出 ' + (p.id || '') + ' 的笔记');
 }
 
@@ -533,6 +526,7 @@ function exportCSV() {
       else if (c[0] === 'status') v = statusOf(p.id);
       else if (c[0] === 'note') v = S.notes[p.id] || '';
       else v = p[c[0]];
+      if(/^\s*[=+@-]/.test(String(v))) v="'"+v;
       return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     }).join(','));
   });
@@ -540,15 +534,14 @@ function exportCSV() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = (CFG.project && CFG.project.short ? CFG.project.short : 'literature') + '_文献表.csv';
-  a.click();
+  offerExport(a,blob);
 }
 
 /* 暴露给视图层与绑定层使用 */
 window.APP = {
   S, CFG, P, M, BY, TOPICS, TOPIC_META, STAGES, STAGE_NAME, STATUS, BANDS, DL, DL_COLOR, EXTRA,
   TOPIC_ORDER, topicColorOf,
-  LAND, DIRS, DIR_BY, EXT, EXT_BY, EXT_CAND, SESSION, LAB,
-  NOVELTY,
+  LAND, DIRS, DIR_BY, EXT, EXT_BY, EXT_CAND, SESSION, NOVELTY,
   bandOf, bandColor, statusOf, filtered, sortPapers, prio, go, render, toast, applyPreset,
   toggleIn, openDrawer, closeDrawer, showTab, saveState, exportCSV, exportNote, activeFilterCount,
   applyTheme, loadStatePublic: loadState,

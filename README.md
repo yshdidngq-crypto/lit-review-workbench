@@ -1,34 +1,19 @@
 # 文献综述工作台 · Lit Review Workbench
 
-把一批论文（PDF / 精读结果 / CSV / Zotero 导出）压成**一份单文件、离线、可交互的 HTML 工作台**：
-十一个视图、可筛选、可对比、可记录你的阅读与决策 —— 而不是一堆截图、表格和读不完的备忘录。
+**V5.2** 把文献库、初筛记录、横向对比和阅读笔记放在一份离线 HTML 里。双击即可使用。
 
-> 给谁用：要写综述、开题、做文献调研的本科生与研究生；一次要面对 20–200 篇文献的人。
+[打开 RGBFusion 工作台 · 24 篇本地文献 + 29 篇外部推荐](https://yshdidngq-crypto.github.io/lit-review-workbench/%E6%96%87%E7%8C%AE%E7%BB%BC%E8%BF%B0%E5%B7%A5%E4%BD%9C%E5%8F%B0/demo/dist/RGBFusion_%E6%96%87%E7%8C%AE%E5%B7%A5%E4%BD%9C%E5%8F%B0.html?v=5.2)
 
-> 当前版本：**4.12.2（无工程实验室版）**。这个包里不含「工程实验室」模块（仍在开发中），
-> 即使你放了 `data/lab.json`、写了 `features.lab`、或构建时加 `--with-lab`，那一页也不会出现。
+[查看 UavStitch 三栏工作区存档 · 174 篇文献](https://yshdidngq-crypto.github.io/lit-review-workbench/showcase/UavStitch_20261103_%E4%B8%89%E6%A0%8F%E5%B7%A5%E4%BD%9C%E5%8C%BA.html)
 
-**🔗 在线试玩（不用装任何东西）**
+## V5.2 更新
 
-- 完整项目版（174 篇真实文献，11 个视图，含「查新」）：
-  https://yshdidngq-crypto.github.io/lit-review-workbench/showcase/UavStitch_%E6%96%87%E7%8C%AE%E5%B7%A5%E4%BD%9C%E5%8F%B0.html
-- 24 篇的 demo（仓库内可复现）：
-  https://yshdidngq-crypto.github.io/lit-review-workbench/%E6%96%87%E7%8C%AE%E7%BB%BC%E8%BF%B0%E5%B7%A5%E4%BD%9C%E5%8F%B0/demo/dist/RGBFusion_%E6%96%87%E7%8C%AE%E5%B7%A5%E4%BD%9C%E5%8F%B0.html
+- 初筛时可纳入、待定、排除或撤销，记录理由，导出 CSV 和 Markdown。排序结合原始评分与已筛文献的文本相似度，决定由你做。
+- 文献库可保存筛选组合。研究现状的统计结果可展开查看对应论文。
+- 首页和导航做了精简，排序详情按需打开。保留查新、可选 Swiss 主题与自定义视图。
+- 同一浏览器、同一站点的 RGBFusion 示例会读取旧版进度。跨浏览器或换文件时，先在阅读进度页导出 JSON，再导入。分享 HTML 前请检查其中的文献数据。
 
----
-
-## 它解决什么问题
-
-读完 30 篇论文以后，人真正的困境不是"没读过"，而是：
-
-- **记不住读过什么** —— 三天后只剩下一个模糊印象；
-- **比不了** —— 每篇的方法、数据、指标散落在各自 PDF 里，横向比较要靠重读；
-- **说不出空白在哪** —— 想知道"这个方向谁做过、缺什么"，却没有一张能看的图；
-- **决策留不下来** —— 为什么选中这条路线、为什么放弃那条，全在脑子里。
-
-这个工作台把上面四件事压进**一个 HTML 文件**：双击打开、不联网、不装环境、不发一行数据出去。
-
-## 十一个视图
+## 十二个视图
 
 | 视图 | 里面是什么 |
 | --- | --- |
@@ -38,9 +23,10 @@
 | 方向探索 | 方向的风险/成熟度/机会分、与本库文献的双向关联 |
 | 查新 | 把一段方案（或一句话方向）拿去问 Crossref + arXiv：最像的几十篇、撞在哪一环、近两年有没有 |
 | 外部文献 | 检索来的候选、开放获取状态、为什么推荐 |
-| 文献数据库 | 全字段表格 + 筛选 + 搜索 + 对比篮 |
+| 文献初筛 | 本地与外部文献、筛选理由、撤销、导出 |
+| 文献库 | 全字段表格 + 筛选 + 搜索 + 对比篮 |
 | 文献对比 | 选定几篇的横向对照 |
-| 学习决策中心 | 六维加权评分、优先级、决策题 |
+| 阅读计划 | 六维加权评分、优先级、决策题 |
 | 阅读进度 | 阅读状态、笔记、导出 |
 | 检索记录 | 检索式、命中数、筛选漏斗、被排除的样本 |
 
@@ -60,7 +46,7 @@
 
 | 门禁 | 查什么 |
 | --- | --- |
-| `node scripts/validate.js <dist.html>` | 30 项结构/内容检查（骨架、数据段、字段、编号、文案腔调、AI 味套话…） |
+| `node scripts/validate.js <dist.html>` | 结构和内容检查（骨架、数据段、字段、编号、文案腔调、AI 味套话…） |
 | `node scripts/smoke.js <dist.html>` | 把每个视图与详情标签真跑一遍，查异常、空渲染、`undefined`/`NaN` 泄漏 |
 | `node scripts/test_click.js <dist.html>` | 用本机浏览器真点一遍年份条，验交互没坏（没有浏览器时退出码 2 = 没测，不算通过） |
 
@@ -82,6 +68,8 @@ node scripts/smoke.js   "demo/dist/RGBFusion_文献工作台.html"
 
 # 2) 换成你自己的项目（先复制一份 demo 当模板，别改 demo 本身）
 cp -r demo my-review
+# 修改 config.json 的 lsKey，移除示例的 legacyLsKeys，再替换数据
+python scripts/landscape.py my-review
 python scripts/build.py my-review
 ```
 
@@ -91,6 +79,10 @@ python scripts/build.py my-review
 只有 `scripts/pdf2md.py`（把 PDF 抽成 markdown）需要 `python -m pip install pymupdf`。
 
 **不想跑代码？** 直接双击 `文献综述工作台/demo/dist/RGBFusion_文献工作台.html` 看成品。
+
+### 回归测试
+
+在 `文献综述工作台/` 下运行 `python scripts/test_review.py` 和 `python scripts/test_discovery.py`。后者使用模拟检索响应。完整交互测试用 `node scripts/test_browser.cjs`，需要 `playwright-core` 和 Chromium，可通过 `BROWSER_EXE` 指定浏览器。
 
 ## 怎么装进 WorkBuddy
 
@@ -113,13 +105,15 @@ cp -r 文献综述工作台 ~/.workbuddy/skills/文献综述工作台
 ├── 快速开始.md              给人看的：装、跑、常见故障
 ├── CHANGELOG.md            每次改动一行，写清"改了什么/为什么"
 ├── assets/                 ★ 视觉层，锁死，构建时只从 skill 自己读
+│   ├── workspace.css  workspace.js
 │   ├── base.css  swiss.css（可选主题，默认不启用）
 │   ├── katex.css  katex.min.js  math.js
 │   ├── charts.js  ui.js  app.core.js  app.bind.js
 │   └── views.base.js       ★ 通用骨架：不写代码也能出全站
 ├── scripts/
+│   ├── review_index.py     构建离线文本索引
 │   ├── build.py            数据 → 单文件 HTML
-│   ├── validate.js         30 项检查
+│   ├── validate.js         结构和数据检查
 │   ├── smoke.js            渲染与交互冒烟
 │   ├── test_click.js       真浏览器点击
 │   ├── pdf2md.py           PDF → markdown（需要 pymupdf）
@@ -133,10 +127,10 @@ cp -r 文献综述工作台 ~/.workbuddy/skills/文献综述工作台
 └── references/01–07        数据契约 / 视觉规范 / 配置 / 校验清单 / 抽取 / 检索 / 方向
 ```
 
-## 从 v4.5 到 v4.12.2 修了什么（挑要紧的）
+## 旧版更新摘录
 
 - **门禁不再把"没查"和"没拦住"算成通过** —— 这是这几个月最重要的一次改动。
-- **不再必须写代码**：`assets/views.base.js` 提供十一个视图与十个详情标签的通用实现，
+- **不再必须写代码**：`assets/views.base.js` 提供十二个视图与十个详情标签的通用实现，
   只有 `config.json` + `data/papers.json` 也能出完整工作台。项目自己写 `src/views.js` 时按 id 覆盖即可。
 - **`undefined`/`NaN` 双查**、**缺渲染函数直接判失败**（原来只提醒）。
 - **DOI 要问注册中心**（Crossref → 不在则问 doi.org，覆盖 arXiv 的 DataCite 注册），

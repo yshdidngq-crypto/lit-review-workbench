@@ -1,8 +1,6 @@
 /* ============================================================================
  * math.js —— 把正文里的 LaTeX 公式排版出来（KaTeX 已内联，完全离线）
  * ----------------------------------------------------------------------------
- * 为什么放在锁定层而不是视图层：公式散布在论文详情、方向论证、工程实验室的
- * 数学问题里，如果让每个视图各自调用渲染函数，漏一处就是一处原始 TeX。
  * 这里挂在渲染之后统一扫一遍 DOM，视图层照常输出 $...$ 即可。
  *
  * 支持四种写法（前后各两枚）：
@@ -102,7 +100,9 @@
   }
 
   /* 与 app.core 的钩子对接：每次视图渲染完扫一遍 */
+  const renderProject = window.afterRender;
   window.afterRender = function () {
+    if(renderProject) renderProject();
     schedule(document.getElementById('view'));
     var dr = document.getElementById('drawerBody');
     if (dr) schedule(dr);

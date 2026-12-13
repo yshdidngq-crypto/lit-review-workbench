@@ -1,8 +1,8 @@
 /* ============================================================================
  * views.base.js —— 通用视图层（锁死文件，一个字都不要改）
  * ----------------------------------------------------------------------------
- * 十一个视图的完整实现：dash / landscape / map / explore / novelty / external /
- * db / cmp / decide / prog / session。全部只读 config.json 与 data/，不含任何
+ * 十二个视图的完整实现：dash / landscape / map / explore / novelty / external /
+ * db / screen / cmp / decide / prog / session。全部只读 config.json 与 data/，不含任何
  * 项目专有措辞 —— 换一批论文、换一个方向，它输出的仍是同一套版式。
  *
  * 项目要改哪一页，就在 src/views.js 里用同名函数覆盖那一页：
@@ -37,9 +37,6 @@ function topicColor(id) {
 }
 function tagTopic(id) { return colorTag(topicName(id), topicColor(id)); }
 
-/* 这个标签不是纯文字，是能点的一格：点一下进下一档阅读状态。
-   以前它只显示文字，用户读完回来一看还是「未阅读」，以为程序坏了 ——
-   其实页面上根本没有能改状态的地方。 */
 function statusTag(id) {
   const s = statusOf(id);
   const cls = s === '已精读' ? 't-ok' : s === '正在阅读' ? 't-topic' : s === '待阅读' ? 't-warn' : 't-mute';
@@ -138,70 +135,11 @@ function reviewList(items, papers) {
 
 /* ---------------------------------------------------------------- 总览仪表板 */
 window.VIEWS_BASE = window.VIEWS_BASE || {};
+window.VIEWS_BASE.screen = function () { return renderScreen(); };
 window.VIEWS_BASE.dash = function (papers, cfg) {
   const all = papers;
   const n = all.length;
-  if (!n) return emptyBox('当前筛选下没有文献，请调整条件或点「重置筛选」');
-
-  // 档位阈值一律从 cfg.bands 取，不要写死数字 —— 换了数据集阈值就变了
-  const BANDS = (cfg.bands || []).slice().sort((a, b) => b.min - a.min);
-  const tCore = (BANDS[0] || { min: 85 }).min;
-  const tHigh = (BANDS[1] || BANDS[0] || { min: 70 }).min;
-  const bandNameOf = v => {
-    for (const b of BANDS) if (v >= b.min) return b.name;
-    return BANDS.length ? BANDS[BANDS.length - 1].name : '—';
-  };
-  const core = all.filter(p => (p.relevance || 0) >= tCore).length;
-  const high = all.filter(p => (p.relevance || 0) >= tHigh).length;
-  const read = all.filter(p => ['已初读', '已精读'].indexOf(statusOf(p.id)) >= 0).length;
-  const years = all.map(p => p.year).filter(Boolean);
-  const y0 = Math.min.apply(null, years), y1 = Math.max.apply(null, years);
-  const avgDiff = (sum(all.map(p => p.difficulty || 0)) / n).toFixed(1);
-
-  // 主题分布
-  const topicItems = (cfg.topics || []).map(t => ({
-    k: t.name, code: t.id, c: t.color || 'var(--muted)',
-    v: all.filter(p => p.topic === t.id).length,
-  })).filter(x => x.v > 0);
-
-  // 年份分布。k 是给人看的标签（带"年"），val 是给筛选用机器值 —— 两者必须分开，
-  // 否则点年份条会拿 "2025 年" 去和 p.year 的 2025 比，永远筛不出东西。
-  const yearMap = {};
-  all.forEach(p => { if (p.year) yearMap[p.year] = (yearMap[p.year] || 0) + 1; });
-  const yearItems = Object.keys(yearMap).sort()
-    .map(y => ({ k: y + ' 年', val: y, v: yearMap[y], c: 'var(--accent)' }));
-
-  const kpiRow = grid(5, [
-    kpi('文献总量', n, '篇', 'var(--accent)', 100),
-    kpi('高相关（≥' + tHigh + '）', high, '占 ' + pct(high, n) + '%', 'var(--warn)', pct(high, n)),
-    kpi('核心精读候选（≥' + tCore + '）', core, '篇', 'var(--bad)', pct(core, n) * 4),
-    kpi('已读', read, '占 ' + pct(read, n) + '%', 'var(--ok)', pct(read, n)),
-    kpi('平均难度', avgDiff, '/ 5', 'var(--violet)', Number(avgDiff) * 20),
-  ].join(''));
-
-  const mainRow = grid(2, [
-    card('主题构成', '按一级主题计，每篇只计一次',
-      `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-        <div style="flex:0 0 200px;max-width:200px">${chartDonut(topicItems, { act: 'topic', centerLabel: '篇' })}</div>
-        <div style="flex:1;min-width:190px">${topicItems.map(t => progRowDot(t.k, t.c, pct(t.v, n), t.v + ' 篇')).join('')}</div>
-      </div>`),
-    card('发表年份分布', y0 + ' — ' + y1,
-      chartBox(chartHBars(yearItems, { act: 'year', labelW: 78, rowH: 26 }))),
-  ].join(''));
-
-  // 相关程度：五个档位横排成一格一格。原来用竖排进度条与待审核卡片并排，
-  // 但两者高度差三倍，左卡下面会空出一大块 —— 横排一格一档，占一行就够。
-  const bandCell = BANDS.map(b => {
-    const v = all.filter(p => bandNameOf(p.relevance || 0) === b.name).length;
-    return `<div class="bandcell">
-      <div class="bc-n">${esc(b.name)}</div>
-      <div class="bc-v" style="color:${b.color}">${v}</div>
-      <div class="bc-t">≥ ${b.min}</div>
-    </div>`;
-  }).join('');
-
-  const bandRow = cardWide('与本方向的相关程度', '',
-    `<div class="bandgrid">${bandCell}</div>`);
+  if (!n) return emptyBox('没有匹配的文献');
 
   // 待审核数据：解析阶段留下的具体问题，逐个字段指名。
   const RV = (M.review || []).filter(Boolean);
@@ -213,28 +151,11 @@ window.VIEWS_BASE.dash = function (papers, cfg) {
   const reviewRow = cardWide('待审核数据',
     RV.length ? `${rvLeft} 处待处理 · 涉及 ${rvPapers} 篇` : '本次解析未记录异常',
     RV.length
-      ? reviewList(RV, all)
+      ? reviewList(RV, P)
       : `<div class="tiny muted" style="padding:6px 0">没有需要人工核对的条目。</div>`);
 
-  // 关键结论：自动挑出最值得注意的几条
-  const top3 = sortPapers(all.filter(p => (p.relevance || 0) >= 80), 'priority').slice(0, 3);
-  const gapNote = (M.gaps || []).filter(g => (g.count || 0) <= 2);
-  // 标题里的条数按实际凑出来的算 —— 写死"三个"而只渲染出两条，读者会以为丢了内容
-  const nJudge = 1 + (gapNote.length ? 1 : 0) + (top3.length ? 1 : 0);
+  return workspaceHome(all,reviewRow,rvLeft);
 
-  const conclusion = cardWide('本批文献的' + (nJudge === 1 ? '结论' : nJudge + ' 个判断'), '', [
-    `<div class="tiny" style="line-height:1.85">`,
-    `<div><b>规模</b>：${n} 篇文献，跨度 ${y0}—${y1} 年，其中 ${high} 篇与本方向高度相关（≥${tHigh}）。</div>`,
-    gapNote.length
-      ? `<div style="margin-top:6px"><b>薄弱环节</b>：${gapNote.map(g => esc(g.name) + '（' + g.count + ' 篇）').join('、')}。</div>`
-      : '',
-    top3.length
-      ? `<div style="margin-top:6px"><b>优先精读</b>：${top3.map(p => `<span data-act="open" data-val="${p.id}" style="color:var(--accent);cursor:pointer">${esc(p.title.slice(0, 22))}…</span>`).join('；')}</div>`
-      : '',
-    `</div>`,
-  ].join(''));
-
-  return kpiRow + mainRow + bandRow + reviewRow + conclusion;
 };
 
 /* ---------------------------------------------------------------- 技术图谱 */
@@ -254,10 +175,10 @@ window.VIEWS_BASE.map = function (papers, cfg) {
      sidLegend 由 ui.js 提供（吸附 + 可拖动 + 收起），这里只传数据。 */
   const sidLegendBlock = sidLegend(stages, {
     key: 'map',
-    suffix: '下方三张图同此编号',
+    note: '技术环节',
   });
 
-  const left = card('研究环节覆盖', '标红 = 本批不超过 2 篇',
+  const left = card('环节覆盖', '红色 ≤ 2 篇',
     `<div class="sidrows">${rows.map(r =>
       progRow(r.id + '　' + r.name, r.n === 0 ? 'var(--line)' : (r.n <= 2 ? 'var(--bad)' : 'var(--accent)'), r.n * 100 / maxN, r.n + ' 篇')
     ).join('')}</div>`);
@@ -276,7 +197,7 @@ window.VIEWS_BASE.map = function (papers, cfg) {
       { corner: '环节 ＼ 主题' }
     )
   );
-  const right = card('环节 × 主题 交叉分布', '', cross);
+  const right = card('环节 × 主题', '', cross);
 
   // 论文 × 环节 热力矩阵（通栏，避免与左侧卡片高度悬殊）
   const sample = sortPapers(all, 'relevance').slice(0, 24);
@@ -288,7 +209,7 @@ window.VIEWS_BASE.map = function (papers, cfg) {
         ? '<span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:var(--accent)"></span>'
         : '<span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:var(--line2)"></span>'}</td>`).join('')}
     </tr>`).join('');
-  const matrix = cardWide('论文 × 环节', '按耦合度取前 24 篇',
+  const matrix = cardWide('论文 × 环节', '相关度前 24 篇',
     `<div style="overflow:auto"><table class="db" style="font-size:11.5px"><thead>${head}</thead><tbody>${body}</tbody></table></div>`);
 
   return sidLegendBlock + grid(2, [left, right].join('')) + matrix;
@@ -310,14 +231,13 @@ window.VIEWS_BASE.db = function (papers, cfg) {
       ${items.map(it => `<button class="chip${(f[key] || []).indexOf(it.v) >= 0 ? ' on' : ''}" data-chip="${key}" data-val="${esc(it.v)}">${esc(it.t)}</button>`).join('')}
     </div>` : '';
 
-  const years = [...new Set(all.map(p => p.year).filter(Boolean))].sort((a, b) => b - a);
+  const years = [...new Set(P.map(p => p.year).filter(Boolean))].sort((a, b) => b - a);
   const topicItems = (cfg.topics || []).map(t => ({ v: t.id, t: t.name + ' ' + all.filter(p => p.topic === t.id).length }));
   const stageItems = (cfg.stages || []).map(s => ({ v: s.id, t: s.name }));
 
-  const panel = card('筛选', '共 ' + activeFilterCount() + ' 个条件生效',
+  const panel = card('筛选', activeFilterCount() ? activeFilterCount() + ' 项' : '',
     `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <input data-f="q" value="${esc(f.q)}" placeholder="关键词…" style="flex:1;min-width:180px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)">
-      <select data-f="sort" style="padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)">
+      <select aria-label="文献排序" data-f="sort" style="padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)">
         <option value="priority"${S.sort === 'priority' ? ' selected' : ''}>综合优先级</option>
         <option value="relevance"${S.sort === 'relevance' ? ' selected' : ''}>项目耦合度</option>
         <option value="learning"${S.sort === 'learning' ? ' selected' : ''}>学习价值</option>
@@ -328,19 +248,19 @@ window.VIEWS_BASE.db = function (papers, cfg) {
       <button class="btn sm${S.mode === 'cards' ? ' on' : ''}" data-mode="cards">卡片</button>
     </div>
     <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-      <span class="tiny muted" style="flex:0 0 62px">一键预设</span>
+      <span class="tiny muted" style="flex:0 0 62px">预设</span>
       ${(cfg.presets || []).map(x => `<button class="chip preset" data-preset="${x.id}" title="${esc(x.desc || '')}">${esc(x.label)}</button>`).join('')}
     </div>
     ${chipRow('一级主题', 'topic', topicItems)}
-    ${chipRow('技术环节', 'stage', stageItems)}
     ${chipRow('年份', 'year', years.map(y => ({ v: String(y), t: String(y) })))}
+    <details class="sub-options" ${f.stage.length || f.learnMin || f.relMin || S.moreFilters ? 'open':''} id="moreFilters"><summary>更多筛选</summary>
+    ${chipRow('技术环节', 'stage', stageItems)}
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;align-items:center">
       <label class="tiny muted">耦合度 ≥ <b>${f.relMin}</b>
         <input type="range" min="0" max="100" step="5" value="${f.relMin}" data-f="relMin" style="width:120px;vertical-align:middle"></label>
       <label class="tiny muted">学习价值 ≥ <b>${f.learnMin}</b>
         <input type="range" min="0" max="100" step="5" value="${f.learnMin}" data-f="learnMin" style="width:120px;vertical-align:middle"></label>
-      <button class="btn sm" data-act="clear">清空条件</button>
-    </div>`);
+    </div></details>`);
 
   /* --- 列表 --- */
   let body;
@@ -373,37 +293,35 @@ window.VIEWS_BASE.db = function (papers, cfg) {
   }
 
   const pager = `<div style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px">
-      <span class="muted">共 ${total} 篇 · 第 ${page}/${pages} 页</span>
+      <span class="muted">${page} / ${pages}</span>
       <span style="margin-left:auto"></span>
       <button class="btn sm" data-page="${Math.max(1, page - 1)}"${page === 1 ? ' disabled' : ''}>上一页</button>
       <button class="btn sm" data-page="${Math.min(pages, page + 1)}"${page === pages ? ' disabled' : ''}>下一页</button>
     </div>`;
 
-  return panel + `<div class="card" style="margin-top:14px">
-      <div class="card-h"><h3>文献列表</h3><span class="hint">当前命中 ${total} 篇，点击标题查看详情</span></div>
-      <div class="card-b">${body}${pager}</div></div>`;
+  return savedGroups() + panel + `<div class="card" style="margin-top:14px">
+      <div class="card-h"><h3>文献列表</h3><span class="hint">${total} 篇</span></div>
+      <div class="card-b">${body}${pages>1?pager:""}</div></div>`;
 };
 
 /* ---------------------------------------------------------------- 文献对比 */
 window.VIEWS_BASE.cmp = function (papers, cfg) {
   const all = papers;
   const picked = (S.cmp || []).map(id => BY[id]).filter(Boolean);
-  const opt = sortPapers(all, 'relevance').slice(0, 120);
+  const opt = sortPapers(all, 'relevance');
 
-  const picker = card('选择文献', '可选 2–4 篇',
+  const picker = card('选择文献', '2–4 篇',
     `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <select id="cmpSelect" style="flex:1;min-width:260px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)">
-        <option value="">— 选择一篇加入对比 —</option>
-        ${opt.map(p => `<option value="${p.id}">[${esc(p.year || '?')}] ${esc(p.title.slice(0, 46))}</option>`).join('')}
+      <select id="cmpSelect" aria-label="选择对比文献" style="flex:1;min-width:260px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)">
+        <option value="">选择文献</option>
+        ${opt.map(p => `<option value="${p.id}">[${esc(p.year || '?')}] ${esc(p.title)}</option>`).join('')}
       </select>
       <button class="btn primary sm" id="cmpAdd">加入</button>
       <button class="btn sm" id="cmpClear"${picked.length ? '' : ' disabled'}>清空</button>
     </div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${picked.map(p => `<span class="chip on">${esc(p.title.slice(0, 18))}…</span>`).join('') || '<span class="tiny muted">尚未选择</span>'}</div>`);
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${picked.map(p => `<span class="chip on">${esc(p.title.slice(0, 18))}…</span>`).join('')}</div>`);
 
-  if (picked.length < 2) {
-    return picker + `<div class="card" style="margin-top:14px"><div class="card-b">${emptyBox('请至少选择 2 篇文献进行对比')}</div></div>`;
-  }
+  if (picked.length < 2) return picker;
 
   const rows = [
     ['发表年份', p => esc(dash(p.year))],
@@ -442,11 +360,11 @@ window.VIEWS_BASE.decide = function (papers, cfg) {
 
   /* 图下不再配"右下象限最该先读"这类解读：坐标轴和颜色已经是全部信息，
      怎么读、先读哪篇是读者自己的决策，替他说一遍就是旁白。 */
-  const scatter = card('耦合度 × 阅读难度', '气泡大小代表学习价值，颜色代表主题',
-    chartBox(chartScatter(pts)));
+  const scatter = card('耦合度 × 阅读难度', '大小 · 学习价值　颜色 · 主题',
+    chartBox(chartScatter(pts,{cutoff:BANDS[0].min})));
 
   const order = sortPapers(all, 'priority').slice(0, 8);
-  const list = card('精读推荐顺序', '按耦合度、学习价值与难度的加权结果',
+  const list = card('推荐精读', '',
     order.map((p, i) => `<div style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line2);align-items:baseline">
         <span class="muted" style="flex:0 0 18px;font-variant-numeric:tabular-nums">${i + 1}</span>
         <div style="flex:1;min-width:0">
@@ -463,19 +381,19 @@ window.VIEWS_BASE.decide = function (papers, cfg) {
     return subTitle(title)
       + (arr.length
         ? arr.map(p => `<div data-act="open" data-val="${p.id}" style="cursor:pointer;padding:2px 0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(p.title)}">· ${esc(p.title)}</div>`).join('')
-        : `<div class="tiny muted">（当前筛选下没有符合条件的）</div>`);
+        : `<div class="tiny muted">暂无匹配</div>`);
   }
   const rank = sortPapers(all, 'priority');
   const stepA = rank.filter(p => (p.difficulty || 5) <= 3).slice(0, 3);
-  const stepB = rank.filter(p => (p.relevance || 0) >= Math.max(1, ...rank.map(x => x.relevance || 0)) * 0.85).slice(0, 3);
+  const stepB = sortPapers(rank, "relevance").slice(0, Math.ceil(rank.length * 0.15)).slice(0, 3);
   const gapStages = (cfg.stages || []).map(s => ({ id: s.id, n: all.filter(p => (p.stages || []).indexOf(s.id) >= 0).length }))
     .filter(x => x.n > 0).sort((a, b) => a.n - b.n).slice(0, 1);
   const stepC = gapStages.length
     ? all.filter(p => (p.stages || []).indexOf(gapStages[0].id) >= 0).slice(0, 3) : [];
-  const path = cardWide('三步阅读路径', '',
-    miniList('第一步 · 打底', stepA)
-    + miniList('第二步 · 主线', stepB)
-    + miniList('第三步 · 补空白', stepC));
+  const path = cardWide('阅读路径', '',
+    miniList('入门', stepA)
+    + miniList('核心', stepB)
+    + miniList('补充', stepC));
 
   // 环节缺口
   const gaps = (cfg.stages || []).map(s => ({
@@ -485,7 +403,7 @@ window.VIEWS_BASE.decide = function (papers, cfg) {
   /* 底部那句"既意味着缺少方案，也意味着存在可发表的空间"是在替读者下判断，
      条形本身已经说明了篇数，结论交给读者自己想；副题"篇数越少越值得切入"
      也是同一个毛病，一并去掉。 */
-  const gapCard = card('最缺文献支撑的环节', '',
+  const gapCard = card('低覆盖环节', '',
     gaps.map(g => progRow(g.name, g.n <= 2 ? 'var(--bad)' : 'var(--accent)', g.n * 100 / Math.max(1, all.length), g.n + ' 篇')).join(''));
 
   // 左栏放两张卡（散点 + 路径），右栏放推荐列表，两栏高度才协调
@@ -496,18 +414,17 @@ window.VIEWS_BASE.decide = function (papers, cfg) {
 
 /* ---------------------------------------------------------------- 阅读进度 */
 window.VIEWS_BASE.prog = function (papers, cfg) {
-  const all = papers;
   const cnt = {};
   (cfg.statuses || []).forEach(s => { cnt[s] = 0; });
-  P.forEach(p => { const s = statusOf(p.id); cnt[s] = (cnt[s] || 0) + 1; });
+  reviewPool.forEach(p => { const s = statusOf(p.id); cnt[s] = (cnt[s] || 0) + 1; });
 
   const items = (cfg.statuses || []).map(s => ({ k: s, v: cnt[s] || 0, c: s === '已精读' ? 'var(--ok)' : s === '已初读' ? 'var(--accent2)' : s === '正在阅读' ? 'var(--accent)' : 'var(--muted)' })).filter(x => x.v > 0);
 
-  const stat = card('阅读状态分布', '全部 ' + P.length + ' 篇',
-    chartBox(chartDonut(items, { centerLabel: '篇' }), '状态保存在本机浏览器，换电脑会丢失，请定期导出'));
+  const stat = card('阅读状态', '',
+    chartBox(chartDonut(items, { centerLabel: '篇' })));
 
-  const noted = P.filter(p => (S.notes[p.id] || '').trim()).length;
-  const starred = Object.keys(S.star || {}).filter(k => S.star[k]).length;
+  const noted = reviewPool.filter(p => (S.notes[p.id] || '').trim()).length;
+  const starred = reviewPool.filter(p => S.star[p.id]).length;
   const kpiRow = grid(4, [
     kpi('已精读', cnt['已精读'] || 0, '篇', 'var(--ok)', 100),
     kpi('在读', cnt['正在阅读'] || 0, '篇', 'var(--accent)', 60),
@@ -515,28 +432,28 @@ window.VIEWS_BASE.prog = function (papers, cfg) {
     kpi('收藏', starred, '篇', 'var(--warn)', 40),
   ].join(''));
 
-  const list = sortPapers(P.filter(p => ['已初读', '已精读', '正在阅读'].indexOf(statusOf(p.id)) >= 0), 'year');
-  const tableCard = card('阅读记录', list.length + ' 篇有进度',
+  const list = sortPapers(reviewPool.filter(hasProgress), 'year');
+  const tableCard = card('阅读记录', list.length ? list.length + ' 篇' : '',
     list.length ? table(
       [{ t: '论文' }, { t: '状态', w: 90 }, { t: '笔记', w: 60 }],
       list.map(p => [
-        `<span class="ttl" data-act="open" data-val="${p.id}" style="cursor:pointer">${esc(p.title)}</span>`,
+        `<span class="ttl" data-act="open" data-val="${esc(p.id)}" style="cursor:pointer">${esc(p.title)}</span>`,
         statusTag(p.id),
         (S.notes[p.id] || '').trim() ? tag('有', 't-ok') : tag('无', 't-mute'),
       ]), 'db')
-      : emptyBox('还没有任何阅读记录。打开任意论文，在「我的笔记」里标记状态即可。'));
+      : emptyBox('暂无阅读记录'));
 
-  const tool = card('备份与导出', '换电脑或清理浏览器前务必导出',
+  const tool = card('备份与导出', '仅保存在此浏览器',
     `<div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn primary" id="btnExportJson">导出进度备份</button>
-      <button class="btn" id="btnExportCsv">导出当前文献表 CSV</button>
+      <button class="btn primary" id="btnExportJson">导出备份</button>
+      <button class="btn" id="btnExportCsv">文献表 CSV</button>
       <button class="btn" id="btnImport">导入备份</button>
-      <button class="btn ghost" id="btnWipe">清除全部本地数据</button>
+      <button class="btn ghost" id="btnWipe">清空阅读记录与对比</button>
     </div>
     <input type="file" id="fileImport" accept=".json" style="display:none">
-    <div class="tiny muted" style="margin-top:8px;line-height:1.7">
-      备份内容包含：阅读状态、笔记、收藏、对比列表、权重设置。不包含论文数据本身（论文数据内嵌在 HTML 里）。
-    </div>`);
+    <details class="sub-options"><summary>备份内容</summary>
+      <p>初筛、筛选组、审核记录、阅读进度、笔记、收藏、对比、权重。论文数据另存于 HTML。</p>
+    </details>`);
 
   return kpiRow + grid(2, [stat, tool].join('')) + `<div style="margin-top:14px">${tableCard}</div>`;
 };
@@ -562,12 +479,16 @@ window.VIEWS_BASE.landscape = function (papers, cfg) {
   const A = {};
   (L.answers || []).forEach(a => { A[a.id] = a; });
 
-  /* 每张卡只留三样：标题、一句结论、一张图。
-     问句（把标题又问一遍）、要点列表、逐问口径说明，都是在替读者复述图里已经有的数字，
-     一律不渲染。这些字段仍留在 landscape.json 里，只是不上页面。 */
-  const qblock = (a, body) => card('Q' + a.no + ' · ' + a.title, '',
-    `<div class="qans">${esc(a.headline || '')}</div>`
-    + (body ? `<div style="margin-top:10px">${body}</div>` : ''));
+  const paperButton = id => `<button type="button" class="chip" data-act="open" data-val="${esc(id)}" title="${esc(BY[id]?.title || id)}">${esc(id)}</button>`;
+  const sources = a => {
+    const rows = a.id === 'q5' ? [] : (a.rows || []).filter(r=>r.ids?.length);
+    return `<details class="sources"><summary>${rows.length?'来源与口径':'统计口径'}</summary>
+      <p class="qans">${esc(a.headline || "")}</p><p>${esc(a.caveat || '')}</p>
+      ${rows.map(r=>`<div><strong>${esc(r.name || r.k)} · ${r.v} 篇</strong>${r.ids.map(paperButton).join('')}</div>`).join('')}</details>`;
+  };
+  const chartTitles={q1:'研究主题',q2:'技术环节',q3:'发表年份',q4:'方法分布',q5:'数据集',q6:'期刊与会议',q7:'研究机构',q8:'数据完整性'};
+  const qblock = (a, body) => card(chartTitles[a.id] || a.title, '',
+    (body || emptyBox('暂无数据')) + sources(a));
 
   /* 环形图 + 右侧图例列表。主题构成与质量标记结构相同，抽出来免得两边各写一遍 */
   const donutRows = (rows, act) => `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
@@ -581,7 +502,7 @@ window.VIEWS_BASE.landscape = function (papers, cfg) {
   /* 数据集清单：名字后面直接跟「哪几篇」，读者不用再跳去数据库里搜一遍。
      篇数已经在上面条形图右侧标过，这里不重复写。 */
   const dsBlock = a => {
-    const idTag = id => `<span class="dsid" data-act="open" data-val="${esc(id)}">${esc(id)}</span>`;
+    const idTag = paperButton;
     const rows = (a.rows || []).map(r => `<div class="dsline">
         <span class="dsname">${esc(r.k)}${r.public === true ? '<i class="dspub">公开</i>'
       : r.public === false ? '<i class="dspriv">非公开</i>' : ''}</span>
@@ -590,7 +511,7 @@ window.VIEWS_BASE.landscape = function (papers, cfg) {
     return `<div class="dsblock">${rows}</div>
       <div class="dsfoot">
         <div><b>有开源代码 ${a.codeCount || 0} 篇</b> ${(a.codeIds || []).map(idTag).join('') || '无'}</div>
-        <div><b>未报告数据集 ${a.noDsCount || 0} 篇</b> ${(a.noDsIds || []).map(idTag).join('') || '无'}</div>
+        <div><b>未抽到数据集 ${a.noDsCount || 0} 篇</b> ${(a.noDsIds || []).map(idTag).join('') || '无'}</div>
       </div>`;
   };
 
@@ -599,8 +520,6 @@ window.VIEWS_BASE.landscape = function (papers, cfg) {
     if (!a || !a.rows || !a.rows.length) return '';
     if (a.id === 'q1') return donutRows(a.rows, 'topic');
     if (a.id === 'q3') return chartBox(chartTimeline(a.rows.map(r => ({ k: r.k, v: r.v }))));
-    /* V4.12.1：交叉矩阵的列来自数据里的 dl（方法派别）受控字段。
-       这个字段为空时矩阵只剩行头、肉眼像排版坏了 —— 退回条形图。 */
     if (a.id === 'q4' && a.cross && (a.dlCols || []).length) {
       const idx = {};
       a.cross.forEach(r => { idx[r.k] = {}; (r.cells || []).forEach(c => { idx[r.k][c.k] = c.v; }); });
@@ -620,23 +539,20 @@ window.VIEWS_BASE.landscape = function (papers, cfg) {
        读者看到 S7 不知道是什么；全名比编号长，标签列相应加宽。 */
     return chartHBars(a.rows.map(r => ({
       k: r.name || r.k, v: r.v,
-      c: r.id === 'q2' && r.thin ? 'var(--warn)' : 'var(--accent)',
+      c: a.id === 'q2' && r.thin ? 'var(--warn)' : 'var(--accent)',
     })), { labelW: 208, rowH: 24 });
   };
 
   const kpiRow = grid(5, [
-    kpi('纳入分析', sc.paperCount || 0, '篇', 'var(--accent)', 100),
+    kpi('本地样本', sc.paperCount || 0, '篇', 'var(--accent)', 100),
     kpi('时间跨度', sc.yearFrom + '—' + sc.yearTo, '年', 'var(--accent2)', 60),
     kpi('一级主题', sc.topicCount || 0, '类', 'var(--violet)', 50),
     kpi('技术环节', sc.stageCount || 0, '个', 'var(--warn)', 50),
     kpi('刊物/单位', (sc.venueCount || 0) + ' / ' + (sc.unitCount || 0), '个', 'var(--ok)', 40),
   ].join(''));
 
-  /* 四条口径集中放页顶并编号。逐问的 caveat 不再单独渲染 —— 同一类提醒说十遍，
-     读者会当成模板话跳过；集中说一次才有人看。数据里仍保留 caveat（校验脚本要求）。 */
-  const boundary = cardWide('警告', '',
-    `<ol style="margin:0;padding-left:22px;font-size:12px;line-height:2">${
-      (L.boundary || []).map(b => `<li>${esc(b)}</li>`).join('')}</ol>`);
+  const boundary = `<details class="scope-details"><summary>全部本地文献 · 统计口径</summary>
+    <ul>${(L.boundary || []).map(b => `<li>${esc(b)}</li>`).join('')}</ul></details>`;
 
   /* 只剩 8 问（Q6 指标、Q9 共识已删），两两一行。缺哪个就跳过，不占位不留空卡 */
   const pair = (x, y) => {
@@ -687,7 +603,7 @@ window.VIEWS_BASE.explore = function (papers, cfg) {
   }));
   const nRoot = ordered.filter(d => !d.parentId || d.level === 1).length;
   const treeCard = cardWide('研究方向树',
-    `${nodes.length} 个节点（一级 ${nRoot} · 子方向 ${nodes.length - nRoot}）· 枝粗＝机会分 · 点节点展开论证`,
+    `${nRoot} 个主方向 · ${nodes.length - nRoot} 个子方向`,
     /* 图例说明（枝粗/枝色/节点高/边框各代表什么）删掉了：这一行四句话读者不会读，
        真想弄懂图例的点开一个节点看数字对得上即可，保留它只是给页面添一行灰字。 */
     chartBox(chartTree(nodes)));
@@ -734,8 +650,7 @@ window.VIEWS_BASE.explore = function (papers, cfg) {
   const d = S.dirSel ? A0.DIR_BY[S.dirSel] : null;
   let detail;
   if (!d) {
-    detail = card('方向详情', '', emptyBox('从左侧清单或上方树里点一个方向，这里会展开它的完整论证：'
-      + '要解决什么问题、为什么是机会、怎么起步、最小实验是什么。'));
+    detail = card('方向详情', '', emptyBox('选择研究方向'));
   } else {
     const k = keyOf(d);
     const localPapers = (d.localSupport || {}).paperIds || [];
@@ -745,8 +660,8 @@ window.VIEWS_BASE.explore = function (papers, cfg) {
     detail = card(d.name, (d.level === 1 ? '一级方向' : '子方向') + ' · 机会分 ' + Math.round(k.opportunityScore || 0),
       `<div class="tiny muted" style="line-height:1.85">${esc(d.oneLine || '')}</div>`
       + sep()
-      + subTitle('要解决的问题') + `<div style="font-size:12.5px;line-height:1.85">${esc(d.problem || '—')}</div>`
-      + subTitle('为什么可能是机会') + `<div style="font-size:12.5px;line-height:1.85">${esc(d.whyOpportunity || '—')}</div>`
+      + subTitle('研究问题') + `<div style="font-size:12.5px;line-height:1.85">${esc(d.problem || '—')}</div>`
+      + subTitle('研究动机') + `<div style="font-size:12.5px;line-height:1.85">${esc(d.whyOpportunity || '—')}</div>`
       + (k.riskNote ? note(esc(k.riskNote), 'warn') : '')
       + subTitle('技术路线')
       + `<ol style="margin:0;padding-left:20px;font-size:12.5px;line-height:1.95">${
@@ -755,10 +670,10 @@ window.VIEWS_BASE.explore = function (papers, cfg) {
       + subTitle('预期产出') + `<div style="font-size:12.5px;line-height:1.85">${esc(d.expectedOutput || '—')}</div>`
       + sep()
       /* 这四个数原来是紧接正文的一行裸数字，看不出在说哪件事；补一句抬头并加底色，
-         让读者知道这是"风险画像"而不是又一段结论。 */
+         让读者知道这是"风险评估"而不是又一段结论。 */
       + `<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:11px;
           color:var(--muted);background:var(--panel2);border-radius:8px;padding:7px 10px">
-          <span style="color:var(--ink);font-weight:600">风险画像</span>
+          <span style="color:var(--ink);font-weight:600">风险评估</span>
           <span>创新潜力 <b style="color:var(--ink)">${d.novelty || 0}</b></span>
           <span>成熟度 <b style="color:var(--ink)">${d.maturity || 0}</b></span>
           <span>风险 <b style="color:var(--ink)">${d.risk || 0}</b></span>
@@ -772,7 +687,7 @@ window.VIEWS_BASE.explore = function (papers, cfg) {
           return `<div data-act="open" data-val="${id}" style="cursor:pointer;padding:3px 0;font-size:11.5px;
               border-bottom:1px solid var(--line2)">· ${esc(p.title)}</div>`;
         }).join('')
-        : `<div class="tiny muted">本批文献里没有直接支撑，这正是机会所在，也意味着起步要自己搭基线。</div>`)
+        : `<div class="tiny muted">暂无本地文献</div>`)
       + subTitle('外部推荐（' + extIds.length + ' 篇）')
       + (extIds.length
         ? extIds.slice(0, 8).map(id => {
@@ -783,8 +698,7 @@ window.VIEWS_BASE.explore = function (papers, cfg) {
               <span class="tiny muted">${esc(e.year || '')}</span></div>`;
         }).join('') + (extIds.length > 8
           ? `<div class="tiny muted" style="margin-top:4px">另有 ${extIds.length - 8} 篇见「外部文献」页</div>` : '')
-        : `<div class="tiny muted">外部检索没有命中与之对应的文献。这可能是真空白，也可能是检索词没覆盖到 ——
-            两种情况处理方式完全不同，不要直接当成"没人做过"。</div>`));
+        : `<div class="tiny muted">本次检索未命中</div>`));
   }
 
   const col = `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:14px;align-items:start">
@@ -815,11 +729,10 @@ window.VIEWS_BASE.explore = function (papers, cfg) {
         ds.map(x => `<th>${esc(x.name)}</th>`).join('')}</tr></thead><tbody>${
         rows.map(r => `<tr><th style="text-align:left;font-weight:500">${esc(r[0])}</th>${
           ds.map(x => `<td>${r[1](x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
-      + note('对比只用于并排看清差异，不产生"综合排名"。机会分是加权公式的结果，换一组权重排序就可能变，'
-        + '不要把它当成客观真理。', 'info'));
+      );
   } else if (cmpIds.length === 1) {
     cmpCard = cardWide('方向横向对比', '已选 1 个',
-      note('再选一个方向即可并排对比（最多 4 个）。', 'info'));
+      note('再选一个方向', 'info'));
   }
 
   return treeCard + col + cmpCard;
@@ -835,7 +748,6 @@ window.VIEWS_BASE.external = function (papers, cfg) {
   const S = A0.S;
   const SESSION = A0.SESSION || {};
 
-  const total = e => (S.extSort === 'total' ? A0.extTotal(e) : (e.score || {}).total || 0);
   const recalc = EXT.map(e => ({ e, t: A0.extTotal(e) }));
   recalc.sort((a, b) => {
     if (S.extSort === 'relevance') return ((b.e.score || {}).relevance || 0) - ((a.e.score || {}).relevance || 0);
@@ -855,35 +767,13 @@ window.VIEWS_BASE.external = function (papers, cfg) {
 
   const kpiRow = grid(5, [
     kpi('推荐文献', EXT.length, '篇', 'var(--accent)', 100),
-    kpi('开放获取', nOa, '可直接读全文', 'var(--ok)', nOa * 100 / Math.max(1, EXT.length)),
+    kpi('开放获取', nOa, '篇', 'var(--ok)', nOa * 100 / Math.max(1, EXT.length)),
     kpi('需订阅', nPay, '篇', 'var(--warn)', nPay * 100 / Math.max(1, EXT.length)),
     kpi('状态未知', nUnk, '篇', 'var(--muted)', nUnk * 100 / Math.max(1, EXT.length)),
-    kpi('候选池', (A0.EXT_CAND || []).length, '篇中选出', 'var(--violet)', 60),
+    kpi('候选池', (A0.EXT_CAND || []).length, '篇', 'var(--violet)', 60),
   ].join(''));
 
-  /* 漏斗只列数据里真有的那几跳：旧版 search_session.json 没有前三个字段，
-     缺的跳直接不出现，不能拿别的数字顶上（那正是原来名实不符的成因）。 */
-  const funnelText = [
-    ['原始命中', SESSION.rawHitCount],
-    ['跨源去重', SESSION.uniqueHitCount],
-    ['过硬性筛选', SESSION.passedScreeningCount],
-    ['候选池', SESSION.candidateCount || EXT.length],
-    ['推荐', EXT.length],
-  ].filter(x => x[1] != null).map(x => x[0] + ' ' + x[1]).join(' → ');
-
-  /* 检索概览卡不再带页间导航提示（V4.6.1 删）：这是页面之间的使用说明，
-     不是这张卡的数据，读者第一次找不到检索记录页时自然会翻侧栏。 */
-  const head = cardWide('检索概览', '',
-    kvList([
-      ['检索日期', esc(SESSION.searchDate || '—')],
-      ['检索词', String((SESSION.searchQueries || []).length) + ' 组'],
-      ['成功的数据源', esc((SESSION.sourcesSucceeded || []).join('、') || '—')],
-      ['硬性排除', String(SESSION.excludedCount || 0) + ' 篇（撤稿／跨年／相关度过低／研究对象不符）'],
-    ], 2)
-    /* 漏斗单独占一行。塞进 kvList 的 92px 标签列里会被折成三行，
-       而且原来那个"原始命中 → 去重后"标签配的是候选池数字，名实不符。 */
-    + `<div class="tiny muted" style="margin-top:8px;line-height:1.9;font-variant-numeric:tabular-nums">`
-    + '检索漏斗：' + funnelText + '</div>');
+  const head = SESSION.searchDate ? `<button class="plain" data-view="session">${esc(SESSION.searchDate)} · 检索记录 ↗</button>` : '';
 
   /* --- 权重调节 --- */
   const W = S.extW || {};
@@ -891,11 +781,11 @@ window.VIEWS_BASE.external = function (papers, cfg) {
      所以在标签上写明"发表时效"，并把口径挂在 title 里——不占版面，悬停可见。 */
   const wRow = (k, label, tip) => `<div class="wrow">
       <span class="wn"${tip ? ` title="${esc(tip)}"` : ''}>${esc(label)}</span>
-      <input type="range" min="0" max="40" step="5" value="${W[k] || 0}" data-extw="${k}">
+      <input type="range" min="0" max="40" step="5" value="${W[k] || 0}" aria-label="${esc(label)}" data-extw="${k}">
       <span class="wv" data-extwv="${k}">${W[k] || 0}</span>
     </div>`;
   /* 评分权重卡副题删掉（V4.6.1）：滑杆旁边数字实时在变，交互结果自己会说话。 */
-  const weightCard = card('评分权重', '',
+  const weightCard = (
     wRow('relevance', '相关性', '标题/摘要与本方向术语的覆盖程度')
     + wRow('subdirection', '子方向匹配', '命中的是本方向下的哪个子方向')
     + wRow('dataScenario', '数据场景', '数据形态与本项目是否同一类')
@@ -912,7 +802,7 @@ window.VIEWS_BASE.external = function (papers, cfg) {
       data-act="state" data-k="extDir" data-val="${esc(v)}">${esc(t)}</button>`;
   const dirCount = {};
   EXT.forEach(e => (e.directionIds || []).forEach(id => { dirCount[id] = (dirCount[id] || 0) + 1; }));
-  const filterCard = card('筛选与导出', '命中 ' + pool.length + ' / ' + EXT.length + ' 篇',
+  const filterCard = card('筛选', '',
     `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
       <span class="tiny muted" style="flex:0 0 62px">获取方式</span>
       ${accessChip('all', '全部')}${accessChip('open_access', '开放获取 ' + nOa)}
@@ -921,18 +811,18 @@ window.VIEWS_BASE.external = function (papers, cfg) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <span class="tiny muted" style="flex:0 0 62px">方向</span>
       ${dirChip('', '全部', !S.extDir)}
-      ${(A0.DIRS || []).filter(d => dirCount[d.id]).map(d => dirChip(d.id, d.name.slice(0, 10) + ' ' + dirCount[d.id], S.extDir === d.id)).join('')}
+      ${(A0.DIRS || []).filter(d => dirCount[d.id]).map(d => dirChip(d.id, d.name + ' · ' + dirCount[d.id], S.extDir === d.id)).join('')}
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
       <span class="tiny muted" style="flex:0 0 62px">排序</span>
       ${[['total', '加权总分'], ['relevance', '原始相关度'], ['recency', '发表时效'], ['citations', '被引']].map(x =>
       `<button class="chip${S.extSort === x[0] ? ' on' : ''}" data-act="state" data-k="extSort" data-val="${x[0]}">${x[1]}</button>`).join('')}
     </div>`
-    + sep()
-    + `    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn primary sm" id="btnExtCsv">导出当前列表 CSV</button>
+    + `<details class="sub-options" id="weights" ${S.weightsOpen?'open':''}><summary>评分权重</summary>${weightCard}</details>
+    <div class="actions export-tools">
+      <button class="btn primary sm" id="btnExtCsv">导出 CSV</button>
       <button class="btn sm" id="btnExtBib">导出 BibTeX</button>
-      <button class="btn sm" id="btnExtRis">导出 RIS</button>
+      <button class="btn sm" id="btnExtRis">导出 RIS</button> ${head}
     </div>`);
 
   /* --- 列表 --- */
@@ -949,8 +839,10 @@ window.VIEWS_BASE.external = function (papers, cfg) {
       ];
       return `<div class="extcard" style="border-left:3px solid ${accessColor(e.accessStatus)}">
         <div class="etop">
-          <div class="et" data-act="open" data-val="${esc(e.id)}" style="cursor:pointer">${esc(e.title || '(无标题)')}</div>
-          <div class="etot"><b>${sc.total == null ? '—' : Math.round(t)}</b><i>加权总分</i></div>
+          <button class="et paper-link" data-act="open" data-val="${esc(e.id)}" style="cursor:pointer">${esc(e.title || '(无标题)')}</button>
+          <details class="etot"><summary aria-label="${sc.total == null ? '未评分' : Math.round(t)+' 分'}，评分详情"><b>${sc.total == null ? '—' : Math.round(t)+' 分'}</b></summary>
+            <div class="es">${dims.map(d2 => `<div>${esc(d2[0])}<b>${d2[1] == null ? '—' : Math.round(d2[1])}</b></div>`).join('')}</div>
+          </details>
         </div>
         <div class="em">${esc(e.year || '—')} · ${esc((e.venue || '出处未记录').slice(0, 52))}${
         (e.authors || []).length ? ' · ' + esc(e.authors[0]) : ''}</div>
@@ -958,26 +850,21 @@ window.VIEWS_BASE.external = function (papers, cfg) {
           ${tag(accessLabel(e.accessStatus), e.accessStatus === 'open_access' ? 't-ok' : e.accessStatus === 'paywalled' ? 't-warn' : 't-mute')}
           ${(e.directionIds || []).slice(0, 3).map(id => {
           const d = A0.DIR_BY[id];
-          return colorTag(d ? d.name.slice(0, 12) : id, '#6b4bbd');
+          return colorTag(d ? d.name : id, '#6b4bbd');
         }).join('')}
           ${e.alreadyInLocalLibrary ? tag('已在本地库', 't-topic') : ''}
           ${(sc.penalties || []).length ? tag('已降权', 't-bad') : ''}
-        </div>
-        <div class="es">${dims.map(d2 => `<div>${esc(d2[0])}<b>${d2[1] == null ? '—' : Math.round(d2[1])}</b></div>`).join('')}</div>
-        <div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <button class="btn sm" data-act="open" data-val="${esc(e.id)}">查看详情</button>
+          <span class="spacer"></span>
           ${e.doi ? `<a class="btn sm ghost" href="https://doi.org/${esc(e.doi)}" target="_blank" rel="noopener noreferrer">DOI</a>` : ''}
-          ${e.openAccessPdfUrl ? `<a class="btn sm ghost" href="${esc(e.openAccessPdfUrl)}" target="_blank" rel="noopener noreferrer">开放获取 PDF</a>` : ''}
+          ${e.openAccessPdfUrl ? `<a class="btn sm ghost" href="${esc(e.openAccessPdfUrl)}" target="_blank" rel="noopener noreferrer">PDF</a>` : ''}
         </div>
       </div>`;
     }).join('')
-    : emptyBox('当前筛选下没有文献，换个条件试试');
+    : emptyBox('没有匹配的文献');
 
-  return kpiRow + head
-    + grid(2, [weightCard, filterCard].join(''))
+  return kpiRow + filterCard
     + `<div class="card" style="margin-top:14px">
-        <div class="card-h"><h3>推荐清单</h3><span class="hint">共 ${pool.length} 篇 · 按${
-      S.extSort === 'total' ? '当前权重下的总分' : '所选指标'}排序</span></div>
+        <div class="card-h"><h3>推荐文献</h3><span class="hint">${pool.length} 篇</span></div>
         <div class="card-b">${list}</div></div>`;
 };
 
@@ -992,42 +879,34 @@ window.VIEWS_BASE.session = function (papers, cfg) {
   const recIds = {};
   (A0.EXT || []).forEach(e => { recIds[e.id] = 1; });
 
-  /* researchQuery 是 discover.py 用 " | " 拼起来的全部检索组。
-     六组串成一行会占三行、内容又和上面的有序表完全重复，只留第一组打头。 */
-  const rqList = String(S.researchQuery || '').split('|').map(x => x.trim()).filter(Boolean);
-  const rqText = rqList.length > 1
-    ? rqList[0] + '（共 ' + rqList.length + ' 组，见上表）'
-    : (rqList[0] || '—');
-
   /* 漏斗五格：只报"合并 53 条"这类单点数字，读者没法自己复核总量，
      因为中间少一格就减不通。能一路减到底，这页才起到存档作用。 */
   const kpiRow = grid(5, [
     kpi('原始命中', S.rawHitCount || '—', '条', 'var(--muted)', 100),
     kpi('跨源去重', S.uniqueHitCount || '—', '合并 ' + (S.duplicateCount || 0) + ' 条', 'var(--violet)', 90),
     kpi('通过硬性筛选', S.passedScreeningCount || '—', '排除 ' + (S.excludedCount || 0) + ' 条', 'var(--accent2)', 55),
-    kpi('进入候选池', S.candidateCount || 0, '上限 50 篇', 'var(--accent)', 40),
+    kpi('进入候选池', S.candidateCount || 0, '篇', 'var(--accent)', 40),
     kpi('正式推荐', S.recommendedCount || 0, '篇', 'var(--ok)', 30),
   ].join(''));
 
-  const qCard = card('实际执行的检索词', '检索日期 ' + (S.searchDate || '—') + ' · '
+  const qCard = card('检索词', (S.searchDate || '—') + ' · '
     + (S.searchQueries || []).length + ' 组',
     `<ol style="margin:0;padding-left:20px;font-size:12px;line-height:1.95">${
       (S.searchQueries || []).map(q => `<li>${esc(q)}</li>`).join('')}</ol>`
-    + sep()
-    + `<div class="tiny muted" style="line-height:1.8">研究主题：${esc(rqText)}</div>`
+    + (!S.searchQueries?.length && S.researchQuery ? esc(S.researchQuery) : '')
     + (S.coreTerms || S.platformTerms
       ? `<div class="tiny muted" style="line-height:1.8">平台词：${esc((S.platformTerms || S.coreTerms || []).join(' '))}<br>
-          对象词：${esc((S.objectTerms || []).join(' ') || '（未设置，不做对象硬性排除）')}</div>` : ''));
+          对象词：${esc((S.objectTerms || []).join(' ') || '未设置')}</div>` : ''));
 
   const srcRows = (S.sourcesAttempted || []).map(s => {
     const ok = (S.sourcesSucceeded || []).indexOf(s) >= 0;
     const fail = (S.sourcesFailed || []).filter(f => f.source === s);
-    return [esc(s), ok ? tag('成功', 't-ok') : tag('失败', 't-bad'),
+    return [esc(s), ok ? (fail.length ? tag('部分成功','t-warn') : tag('成功', 't-ok')) : tag('失败', 't-bad'),
       esc(fail.length ? (fail[0].error || '') : '—')];
   });
   /* 三张卡片右上角的提示语全部去掉：那些话是在替读者解释该怎么看这张表，
      而卡片标题本身已经说清楚了内容是什么。 */
-  const srcCard = card('数据源与请求结果', '', srcRows.length
+  const srcCard = card('数据源', '', srcRows.length
     ? table([{ t: '数据源' }, { t: '状态', w: 70 }, { t: '失败原因' }], srcRows)
     : emptyBox('没有数据源记录'));
 
@@ -1036,49 +915,51 @@ window.VIEWS_BASE.session = function (papers, cfg) {
       (S.selectionRules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul>`);
 
   /* 标题不写"漏了什么"——那是自责口吻，读起来像检讨；
-     内容是本次检索覆盖不到的地方，直接叫"本次检索不足"。 */
-  const limitCard = card('本次检索不足', '',
+     内容是本次检索覆盖不到的地方，直接叫"检索局限"。 */
+  const limitCard = card('检索局限', '',
     `<ul style="margin:0;padding-left:18px;font-size:11.5px;line-height:1.95">${
       (S.coverageLimitations || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul>`);
 
-  const exRows = (S.excludedSample || []).map(x => [
+  const exRows = (S.exclusionLog || S.excludedSample || []).map(x => [
     `<span style="font-size:11.5px" title="${esc(x.title || '')}">${esc(clip(x.title, 120))}</span>`,
     `<span class="tiny muted">${esc(x.reason || '')}</span>`]);
-  const exCard = cardWide('被硬性排除的条目（样例）', '共 ' + (S.excludedCount || 0) + ' 条', exRows.length
+  const exCard = cardWide(S.exclusionLog?'硬性排除记录':'排除记录（样例）', '共 ' + (S.excludedCount || 0) + ' 条', exRows.length
     ? table([{ t: '标题' }, { t: '排除理由', w: 300 }], exRows, 'db')
     : emptyBox('没有排除记录'));
 
   const rejRows = (S.rejectedSample || []).map(x => [
     `<span style="font-size:11.5px" title="${esc(x.title || '')}">${esc(clip(x.title, 120))}</span>`,
     `<span class="tiny muted">${esc(x.reason || '')}</span>`]);
-  const rejCard = cardWide('进入候选池但未入选', '多样性上限或排序靠后', rejRows.length
+  const rejCard = cardWide('未推荐文献', '', rejRows.length
     ? table([{ t: '标题' }, { t: '原因', w: 220 }], rejRows, 'db')
     : emptyBox('没有记录'));
 
-  const candRows = cands.slice(0, 50).map((e, i) => [
+  const candRows = cands.map((e, i) => [
     `<span class="muted" style="font-variant-numeric:tabular-nums">${i + 1}</span>`,
     `<span class="ttl" data-act="open" data-val="${esc(e.id)}" style="cursor:pointer;font-size:11.5px">${esc(clip(e.title, 110))}</span>`,
     esc(e.year || '—'),
     String((e.score || {}).total == null ? '—' : (e.score || {}).total),
     recIds[e.id] ? tag('已推荐', 't-ok') : tag('未入选', 't-mute'),
   ]);
-  const candCard = cardWide('候选池全表', cands.length + ' 条（候选池上限 50）', candRows.length
+  const candCard = cardWide('候选文献', cands.length + ' 条', candRows.length
     ? table([{ t: '#', w: 34 }, { t: '标题' }, { t: '年份', w: 60 }, { t: '总分', w: 60 }, { t: '结果', w: 72 }], candRows, 'db')
     : emptyBox('没有候选池数据'));
 
   return kpiRow
     + grid(2, [qCard, srcCard].join(''))
     + `<div style="margin-top:14px">${grid(2, [ruleCard, limitCard].join(''))}</div>`
+    + (S.duplicateLog?.length ? cardWide('跨源去重记录', S.duplicateLog.length+' 条',
+       table([{t:'原题名'},{t:'数据源'},{t:'合并依据'},{t:'保留编号'}],
+        S.duplicateLog.map(x=>[esc(x.title),esc(x.source),x.rule==='doi'?'DOI 一致':'同题且年份相近',esc(x.keptAs)]),'db')):'')
     + exCard + rejCard
-    + candCard
-    + note('把这一页和「研究现状」页一起存档：前者说明数据从哪来、怎么筛的，后者说明这批数据能支撑什么结论。'
-      + '只留结论不留下检索记录，报告无法复核。', 'info');
+    + candCard;
 };
 
 /* ============================================================================
  * 以下为交互补丁：对比选择、进度导出。不属于任何视图，在每次渲染后执行。
  * ========================================================================== */
 window.afterRender = function () {
+
   const add = document.getElementById('cmpAdd');
   if (add) {
     add.onclick = function () {
@@ -1096,12 +977,12 @@ window.afterRender = function () {
 
   const ej = document.getElementById('btnExportJson');
   if (ej) ej.onclick = function () {
-    const data = { status: S.status, notes: S.notes, star: S.star, cmp: S.cmp, weights: S.weights, exported: new Date().toISOString() };
+    const data = { ...additionalProgress(), project: LS_KEY, decisions:S.decisions, collections:S.collections, reviewDone:S.reviewDone, status: S.status, notes: S.notes, star: S.star, cmp: S.cmp, weights: S.weights, exported: new Date().toISOString() };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = '阅读进度备份_' + new Date().toISOString().slice(0, 10) + '.json';
-    a.click();
+    offerExport(a,blob);
   };
   const ec = document.getElementById('btnExportCsv');
   if (ec) ec.onclick = function () { exportCSV(); };
@@ -1116,9 +997,10 @@ window.afterRender = function () {
       rd.onload = function () {
         try {
           const o = JSON.parse(rd.result);
+          if(!restoreReview(o)) return;
           S.status = o.status || {}; S.notes = o.notes || {}; S.star = o.star || {};
           S.cmp = o.cmp || []; if (o.weights) S.weights = o.weights;
-          saveState(); render(); toast('已导入备份');
+          const saved=saveState(); render(); if(saved) toast('已导入备份');
         } catch (e) { toast('备份文件无法解析'); }
       };
       rd.readAsText(f);
@@ -1126,9 +1008,9 @@ window.afterRender = function () {
   }
   const wb = document.getElementById('btnWipe');
   if (wb) wb.onclick = function () {
-    if (!confirm('将清除本机的阅读状态、笔记与收藏，且无法恢复。确定继续？')) return;
+    if (!confirm('将清空阅读状态、笔记、收藏与文献对比列表。初筛记录会保留。确定继续？')) return;
     S.status = {}; S.notes = {}; S.star = {}; S.cmp = [];
-    saveState(); render(); toast('已清除本地数据');
+    saveState(); render(); toast('已清空阅读记录与对比');
   };
 
   /* ---- V3.0 外部文献页：权重滑块与三种导出 ---- */
@@ -1136,13 +1018,14 @@ window.afterRender = function () {
     const k = inp.dataset.extw;
     // 拖动时只更新右侧数字（便宜），松手才重排（贵）。否则每移动 1px 就整页重绘。
     inp.oninput = function () {
-      const lab = document.querySelector('[data-extwv="' + k + '"]');
-      if (lab) lab.textContent = inp.value;
+      const label = document.querySelector('[data-extwv="' + k + '"]');
+      if (label) label.textContent = inp.value;
     };
     inp.onchange = function () {
       S.extW = S.extW || {};
       S.extW[k] = Number(inp.value) || 0;
       saveState(); render();
+      document.querySelector('[data-extw="'+k+'"]')?.focus({preventScroll:true});
     };
   });
   const bc = document.getElementById('btnExtCsv');
@@ -1175,7 +1058,7 @@ function dlFile(name, text, mime) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
-  a.click();
+  offerExport(a,blob);
 }
 
 function exportExtList(kind) {

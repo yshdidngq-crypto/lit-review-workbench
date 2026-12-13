@@ -24,7 +24,7 @@ window.TABS_BASE.understand = function (p) {
 
   if (!blocks.length) return emptyBox('该条目没有可用的正文摘要');
 
-  return card('原文四段摘录', '按【出发点】【提出方法】【效果】整理，未做改写',
+  return card('论文摘录', '',
     blocks.map((b, i) => `<div style="margin-bottom:14px">
         <div class="tiny b" style="color:var(--accent);margin-bottom:5px">${i + 1}. ${esc(b[0])}</div>
         <div style="font-size:12.5px;line-height:1.85;white-space:pre-wrap">${esc(b[1])}</div>
@@ -35,7 +35,7 @@ window.TABS_BASE.understand = function (p) {
 window.TABS_BASE.project = function (p, cfg) {
   const bd = p.relevanceBreakdown || {};
   const keys = Object.keys(bd);
-  return card('项目耦合度拆解', '总分 ' + Math.round(p.relevance || 0) + ' / 100',
+  return card('项目相关度', '总分 ' + Math.round(p.relevance || 0) + ' / 100',
     keys.length
       ? keys.map(k => {
         const v = bd[k];
@@ -49,10 +49,11 @@ window.TABS_BASE.project = function (p, cfg) {
             ${why ? `<div class="tiny muted" style="margin-top:3px;padding-left:130px">${esc(why)}</div>` : ''}
           </div>`;
       }).join('')
-      : note('该条目没有分维度打分记录。请在生成数据时补充 relevanceBreakdown 字段，以便说明分数是怎么来的。', 'warn')
+      : note('暂无分项评分', 'warn')
       + sep()
       + kvList([
         ['相关档位', esc(p.band || '—')],
+        ...(p.sourceBand ? [['原始标注', esc(p.sourceBand)]] : []),
         ['证据置信度', esc(p.evidence || '—')],
         ['涉及环节', (p.stages || []).map(s => tag(STAGE_NAME[s] || s)).join(' ') || '—'],
       ]));
@@ -61,39 +62,30 @@ window.TABS_BASE.project = function (p, cfg) {
 /* ---------------------------------------------------------------- 科研评价 */
 window.TABS_BASE.eval = function (p) {
   const rows = [
-    ['数据集', (p.datasets || []).length ? esc(p.datasets.join('、')) : '未报告'],
-    ['评价指标', p.metrics ? esc(p.metrics) : '未报告'],
-    ['开源代码', p.hasCode ? tag('有', 't-ok') : tag('未提及', 't-mute')],
+    ['数据集', (p.datasets || []).length ? esc(p.datasets.join('、')) : '未记录'],
+    ['评价指标', p.metrics ? esc(p.metrics) : '未记录'],
+    ['开源代码', p.hasCode ? tag('有', 't-ok') : tag('未记录', 't-mute')],
     ['学习价值', scoreBar(p.learning)],
     ['阅读难度', dots(p.difficulty)],
     ['方法类型', tag(p.dl)],
   ];
-  return card('实验与可复现性', '据正文抽取，未报告即标"未报告"', kvList(rows))
-    + `<div style="margin-top:14px">${card('判断建议', '',
-      note('数据与指标齐全、且有开源代码的条目，复现成本最低，适合作为你实验的对照基线；'
-        + '只有指标没有数据的条目，只能作为思路参考。', 'info'))}</div>`;
+  return card('实验与复现', '', kvList(rows));
 };
 
 /* ---------------------------------------------------------------- 学习指导 */
 window.TABS_BASE.guide = function (p) {
-  const concepts = [];
-  if ((p.dl || '').indexOf('深度') >= 0) concepts.push('卷积网络/Transformer 基础');
-  if ((p.stages || []).indexOf('S2') >= 0 || (p.stages || []).indexOf('S3') >= 0) concepts.push('特征匹配与误匹配剔除');
-  if ((p.stages || []).indexOf('S4') >= 0) concepts.push('几何变换模型与鲁棒估计');
-  if ((p.stages || []).indexOf('S5') >= 0) concepts.push('像素级融合策略');
-  if ((p.stages || []).indexOf('S6') >= 0) concepts.push('特征级融合与对齐');
-  if ((p.stages || []).indexOf('S7') >= 0) concepts.push('评价指标与消融实验设计');
-  if (!concepts.length) concepts.push('先读摘要与引言，判断与本方向的关联');
+  const concepts = (p.stages||[]).map(id=>STAGE_NAME[id]||id);
+  if((p.dl||'').includes('深度'))concepts.push('深度学习');
 
   const questions = [
-    '它解决的具体问题是什么？这个问题在我的场景里存在吗？',
-    '它的方法能拆出哪几个可以独立复用的模块？',
-    '它的实验设置（数据、指标、对比基线）我能照搬吗？差在哪里？',
+    '研究问题与当前场景有哪些差异？',
+    '哪些模块可以复用？',
+    '数据、指标和基线是否可比？',
   ];
 
-  return card('读前要掌握', '按条目所属环节推断',
+  return card('相关技术', '',
     `<div style="display:flex;gap:6px;flex-wrap:wrap">${concepts.map(c => tag(c, 't-topic')).join('')}</div>`)
-    + `<div style="margin-top:14px">${card('读完应该能回答', '',
+    + `<div style="margin-top:14px">${card('阅读问题', '',
       `<ol style="margin:0;padding-left:20px;font-size:12.5px;line-height:2">${questions.map(q => `<li>${esc(q)}</li>`).join('')}</ol>`)}</div>`;
 };
 
@@ -102,8 +94,6 @@ window.TABS_BASE.notes = function (p, cfg) {
   const st = S.status[p.id] || '未阅读';
   const noteText = S.notes[p.id] || '';
 
-  /* 项目没配 statuses 时不能一个字都不给：回落到 app.core 的默认 6 档，
-     否则「阅读状态」是一块空白，用户以为这功能坏了。 */
   const sts = (cfg.statuses && cfg.statuses.length) ? cfg.statuses
     : ((window.APP && window.APP.STATUS) || []);
   const statusBtns = sts.map(s =>
@@ -115,13 +105,13 @@ window.TABS_BASE.notes = function (p, cfg) {
   return card('阅读状态', '',
     `<div style="display:flex;gap:6px;flex-wrap:wrap">${statusBtns}</div>`)
     + `<div style="margin-top:14px">${card('笔记', '',
-      `<textarea id="noteBox" data-note-id="${p.id}" placeholder="在这里写…"
+      `<textarea id="noteBox" data-note-id="${p.id}" placeholder="写笔记"
         style="width:100%;min-height:150px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-family:inherit;font-size:12.5px;line-height:1.75;resize:vertical">${esc(noteText)}</textarea>
       <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
         <button class="btn primary sm" id="btnSaveNote" data-note-id="${p.id}">保存笔记</button>
         <button class="btn sm" data-act="export-note" data-val="${esc(p.id)}"
-          title="把这篇的题录与笔记导出成一份 txt">导出笔记 txt</button>
-        <span class="tiny muted" id="noteHint">${noteText ? '已有笔记 ' + noteText.length + ' 字' : '尚未写笔记'}</span>
+          title="把这篇的题录与笔记导出成一份 txt">导出 TXT</button>
+        <span class="tiny muted" id="noteHint">${noteText ? noteText.length + ' 字' : ''}</span>
       </div>`)}</div>`;
 };
 
@@ -162,10 +152,9 @@ window.TABS_BASE.raw = function (p) {
 window.TABS_BASE.extAbs = function (e) {
   const a = (e.abstract || '').trim();
   return a
-    ? card('摘要原文', '来自检索接口返回，未做改写或翻译',
+    ? card('摘要原文', '',
       `<div style="font-size:12.5px;line-height:1.9;white-space:pre-wrap">${esc(a)}</div>`)
-    : card('摘要原文', '', note('这条记录没有返回摘要。只有标题可核验，因此它的相关度判断可信度较低——'
-      + '在把它当作依据之前，请先打开原文确认内容。', 'warn'));
+    : card('摘要原文', '', note('缺少摘要，请核对原文。', 'warn'));
 };
 
 /* ---------------------------------------------------------------- 出处与获取 */
@@ -174,7 +163,7 @@ window.TABS_BASE.extWhere = function (e) {
   const oa = e.openAccessPdfUrl || '';
   const link = (u, t) => u
     ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : '—';
-  return card('出处', '检索结果原始字段', kvList([
+  return card('出处', '', kvList([
     ['标题', esc(e.title || '—')],
     ['作者', esc((e.authors || []).slice(0, 6).join('、') || '未返回')],
     ['年份', esc(e.year == null ? '—' : e.year)],
@@ -195,8 +184,7 @@ window.TABS_BASE.extDir = function (e) {
   const m = {};
   (e.directionMatch || []).forEach(x => { m[x.directionId] = x; });
   if (!ids.length) {
-    return card('关联方向', '', note('这条文献没有与任何研究方向建立关联。'
-      + '通常意味着它与你的三个方向都不直接对口，可作外围参考。', 'info'));
+    return card('关联方向', '', note('暂无关联方向', 'info'));
   }
   return card('关联方向', ids.length + ' 个', ids.map(id => {
     const d = (window.APP && window.APP.DIR_BY[id]) || null;
@@ -210,9 +198,4 @@ window.TABS_BASE.extDir = function (e) {
   }).join(''));
 };
 
-function accessLabel(s) {
-  return s === 'open_access' ? '开放获取' : s === 'paywalled' ? '需订阅' : '状态未知';
-}
-
 })();
-/* == IIFE 终点 == */

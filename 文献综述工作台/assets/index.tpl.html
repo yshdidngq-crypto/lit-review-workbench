@@ -8,7 +8,9 @@
 </head>
 <body>
 <a class="skip" href="#view">跳到主内容</a>
+<div id="saveAlert" role="alert" hidden>本机存储不可用，请在阅读进度页导出备份</div>
 <div class="app">
+  <button id="menuShade" aria-label="收起菜单"></button>
   <aside class="side">
     <div class="logo">
       <div class="mark">/*__LOGO_MARK__*/</div>
@@ -35,13 +37,14 @@
 
   <main class="main">
     <header class="top">
+      <button class="btn" id="menuToggle" aria-label="导航菜单" aria-expanded="false" aria-controls="nav">☰</button>
       <div>
         <h2 id="viewTitle">总览仪表板</h2>
         <!-- V4.6.1：页头副标题（#viewSub）整体移除。config.views[].desc 是写给
              施工者的模块自述，页面定稿后就是一行没人读的灰字，不再渲染。 -->
       </div>
       <div class="spacer"></div>
-      <div class="search"><span>⌕</span><input id="globalSearch" type="search" aria-label="搜索文献" placeholder="搜索标题 / 作者 / 关键词 / 方法（回车定位到数据库）"></div>
+      <div class="search"><input aria-label="搜索本地文献" type="search" id="globalSearch" placeholder="搜索本地文献"><kbd>/</kbd></div>
       <button class="btn" id="btnReset">重置筛选</button>
     </header>
     <section class="view" id="view" tabindex="-1" aria-label="内容区"></section>
@@ -54,7 +57,7 @@
   <div class="dbody" id="drawerBody"></div>
 </aside>
 <div class="tip" id="tip"></div>
-<div class="toast" id="toast"></div>
+<div role="status" class="toast" id="toast"></div>
 
 <script>/*__DATA__*/</script>
 <script>/*__APP__*/</script>

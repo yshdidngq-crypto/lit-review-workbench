@@ -221,6 +221,16 @@ def main():
         fail("项目目录不存在：" + proj)
 
     cfg, papers = check(proj)
+    # 旧项目可能仍声明已移除的视图。只清理构建副本。
+    if isinstance(cfg.get("features"), dict):
+        cfg["features"].pop("lab", None)
+    if isinstance(cfg.get("views"), list):
+        cfg["views"] = [v for v in cfg["views"] if not isinstance(v, dict) or v.get("id") != "lab"]
+    if (cfg.get("features") or {}).get("deriveBands") and cfg.get("bands"):
+        bands = sorted(cfg["bands"], key=lambda x: -x["min"])
+        for item in papers:
+            item["sourceBand"] = item.get("band")
+            item["band"] = next((b["name"] for b in bands if item["relevance"] >= b["min"]), bands[-1]["name"])
 
     # V4.12.1：这三项老项目经常不写。少写 detailTabs 的后果是详情抽屉里
     # 只有标题、正文写着"该标签未实现"，从外面看完全像页面坏了；
@@ -276,23 +286,20 @@ def main():
         # V4.10 查新：你的方案 vs 公开库里的已有工作。没有这份文件就没有这一页。
         ("NOVELTY", "novelty.json", None),
         ("EXTERNAL_CANDIDATES", "external_candidates.json", []),
-        # V4.0 工程思维实验室。没有这份文件的项目照旧能用，只是不显示这一页。
-        ("LAB", "lab.json", None),
     ]:
         p = os.path.join(proj, "data", fn)
         opt[key] = json.loads(read(p)) if os.path.isfile(p) else empty
 
-    # --- V4.7 工程实验室改为「用户自选」
-    # 以前只要 data/lab.json 存在就自动长出这一页，等于替用户做了决定。
-    # 这一页是辅助学习模块（把方向拆成可执行模块、四级解释、失败案例），
-    # 仍在开发中、内容生成耗额度较多，对只想要一份文献工作台的人是纯负担。
-    # 所以改成显式开关：命令行 --with-lab，或 config.json 里 "features": {"lab": true}。
-    # 两者都没给 → 不启用；但要打印一行提示，让人知道"有这个东西、怎么开"。
-        # 本包不含工程实验室（assets/lab.js 已移除）。
-    # --with-lab 与 config.features.lab 都不再生效；
-    # 见 SKILL.md 顶部的四条声明。
-    lab_on = False
-    opt["LAB"] = None
+    # 历史检索快照仅在说明中记录降权百分比。只在构建的内存副本上兼容。
+    for paper in opt["EXTERNAL"]:
+        score = paper.get("score") or {}
+        if "penaltyMultiplier" not in score and score.get("penalties"):
+            multiplier = 1.0
+            for label in score["penalties"]:
+                match = re.search(r"降权至\s*(\d{1,3})%", str(label))
+                if match and int(match[1]) <= 100:
+                    multiplier *= int(match[1]) / 100
+            score["penaltyMultiplier"] = round(multiplier, 6)
 
     # --- 资产 ---
     # 顺序：基础样式 → KaTeX 样式（含 base64 字体）→ 公式覆盖层。
@@ -304,6 +311,7 @@ def main():
         read(os.path.join(ASSETS, "base.css")),
         read(os.path.join(ASSETS, "katex.css")),
         read(os.path.join(ASSETS, "math.css")),
+        read(os.path.join(ASSETS, "workspace.css")),
     ]
     if theme == "swiss":
         css_parts.append(read(os.path.join(ASSETS, "swiss.css")))
@@ -316,24 +324,19 @@ def main():
         ("assets/charts.js", os.path.join(ASSETS, "charts.js")),
         ("assets/ui.js", os.path.join(ASSETS, "ui.js")),
         ("assets/app.core.js", os.path.join(ASSETS, "app.core.js")),
-        # V4.8 通用骨架：十一个视图 + 九个详情标签的通用实现，锁死。
+        # V4.8 通用骨架：十二个视图 + 九个详情标签的通用实现，锁死。
         # 放在 src/views.js 之前 —— 项目里写过的同名项会覆盖它，没写的直接用通用版；
         # 合并语句由下面的 MERGE 表在 src/views.js 之后插入。
         ("assets/views.base.js", os.path.join(ASSETS, "views.base.js")),
         ("src/views.js", os.path.join(proj, "src", "views.js")),
-        # lab.js 放在 views.js 之后：视图层若自己实现了 VIEWS.lab，会被这里接管；
-        # 放在 tabs 与 bind 之前：它要在 APP 就绪后才执行（APP 在 app.core.js 末尾导出）。
-        # V4.7：工程实验室是可选模块，只有用户明确选了才注入 —— 不选就不占体积。
-        ("assets/lab.js", os.path.join(ASSETS, "lab.js")),
         # V4.11 通用标签底座：和视图同理，项目写过的覆盖它，没写的用它。
         ("assets/tabs.base.js", os.path.join(ASSETS, "tabs.base.js")),
         ("src/tabs.js", os.path.join(proj, "src", "tabs.js")),
+        ("assets/workspace.js", os.path.join(ASSETS, "workspace.js")),
         ("assets/app.bind.js", os.path.join(ASSETS, "app.bind.js")),
         # math.js 最后：它只定义 afterRender 与 MutationObserver，等 APP 全都就绪再挂
         ("assets/math.js", os.path.join(ASSETS, "math.js")),
     ]
-    if not lab_on:
-        seq = [(label, path) for label, path in seq if path != os.path.join(ASSETS, "lab.js")]
     # V4.8：内容层从「必须写」改成「可选覆盖」。
     # 以前 src/views.js 缺一行就崩，等于逼着每个项目重写一千多行胶水代码；
     # 现在缺文件注入一段空声明，后面的合并语句会把通用骨架接上。
@@ -380,21 +383,16 @@ def main():
     # 和上面"缺文件注入空值"是同一条规则的两半：数据缺失不该让构建失败（页面自己
     # 隐藏模块），但也不该在侧栏留一个点进去空白的死入口。反过来，放了数据却没有
     # 入口，用户根本点不进去（视图有、入口无 = 死页）。
-    # V4.5 之前只有 lab 享受这条规则，其余四页要用户手改 config.json 才会出现；
-    # 照抄骨架 config 的新手因此只看到 6 个菜单，哪怕 data/ 里已经放好了
-    # landscape.json —— 从外面看就像"这套 Skill 只做了一半"。现在五页统一。
     # 必须在 json.dumps(cfg) 之前改，否则注入进页面的 LIT_CONFIG 仍是旧的。
     NAV_AUTO = [
         ("landscape", "LANDSCAPE",  "研究现状",   "◎"),
         ("explore",   "DIRECTIONS", "方向探索",   "⑂"),
-        ("lab",       "LAB",        "工程实验室", "⚙"),
         ("novelty",   "NOVELTY",    "查新",       "◈"),
         ("external",  "EXTERNAL",   "外部文献",   "⊕"),
         ("session",   "SESSION",    "检索记录",   "⌗"),
     ]
-    # 内置视图的标准落位顺序（lab 紧跟方向探索，与 demo 一致）
-    NAV_ORDER = ["dash", "landscape", "map", "explore", "novelty", "lab", "external",
-                 "db", "cmp", "decide", "prog", "session"]
+    NAV_ORDER = ["dash", "landscape", "map", "explore", "novelty", "external",
+                 "db", "screen", "cmp", "decide", "prog", "session"]
     nav_added, nav_dropped = [], []
     if isinstance(cfg.get("views"), list):
         cfg = dict(cfg)
@@ -411,15 +409,9 @@ def main():
             elif vid in by_id:
                 by_id.pop(vid)
                 nav_dropped.append(name)
-        if "lab" in by_id and isinstance(opt["LAB"], dict):
-            nav = opt["LAB"].get("nav") or {}
-            if nav.get("name"):
-                by_id["lab"]["name"] = nav["name"]
-            if nav.get("icon"):
-                by_id["lab"]["icon"] = nav["icon"]
-            # 页面副标题一律留空：五个标签页的名字已经说明了这一页干什么，
-            # 再写一句"把研究方向拆成可执行模块…"只是复述。
-            by_id["lab"]["desc"] = nav.get("desc") or ""
+        if "db" in by_id and "screen" not in by_id:
+            by_id["screen"] = {"id": "screen", "name": "文献初筛", "count": True}
+            nav_added.append("文献初筛")
         if all(i in NAV_ORDER for i in by_id):
             # 全是内置页：按标准顺序落位，新手不必手调。
             ids = [i for i in NAV_ORDER if i in by_id]
@@ -433,9 +425,11 @@ def main():
                     ids.insert(at, i)
         cfg["views"] = [by_id[i] for i in ids]
 
+    from review_index import index_records
+    vectors = index_records(papers + opt["EXTERNAL"])
     data = ("window.LIT_CONFIG=%s;\nwindow.LIT_PAPERS=%s;\nwindow.LIT_META=%s;\n"
             "window.LIT_LANDSCAPE=%s;\nwindow.LIT_DIRECTIONS=%s;\nwindow.LIT_EXTERNAL=%s;\n"
-            "window.LIT_SESSION=%s;\nwindow.LIT_EXTERNAL_CANDIDATES=%s;\nwindow.LIT_LAB=%s;\n"
+            "window.LIT_SESSION=%s;\nwindow.LIT_EXTERNAL_CANDIDATES=%s;\nwindow.LIT_VECTORS=%s;\n"
             "window.LIT_NOVELTY=%s;") % (
         jd(cfg),
         jd(papers),
@@ -445,7 +439,7 @@ def main():
         jd(opt["EXTERNAL"]),
         jd(opt["SESSION"]),
         jd(opt["EXTERNAL_CANDIDATES"]),
-        jd(opt["LAB"]),
+        jd(vectors),
         jd(opt["NOVELTY"]),
     )
     # V4.9：图表配色盘。config.layout.palette 优先；瑞士主题给一套十色印刷盘。
@@ -492,9 +486,6 @@ def main():
 
     base_v = _ids(read(os.path.join(ASSETS, "views.base.js")), r"VIEWS_BASE\.(\w+)\s*=")
     base_t = _ids(read(os.path.join(ASSETS, "tabs.base.js")), r"TABS_BASE\.(\w+)\s*=")
-    # 工程实验室是独立资产：它自己实现 VIEWS.lab，也算"不由项目提供"。
-    if lab_on:
-        base_v = base_v | _ids(read(os.path.join(ASSETS, "lab.js")), r"VIEWS\.(\w+)\s*=")
     proj_v, proj_t = set(), set()
     pv = os.path.join(proj, "src", "views.js")
     if os.path.isfile(pv):
@@ -527,23 +518,13 @@ def main():
             len(opt["DIRECTIONS"]), sum(1 for d in opt["DIRECTIONS"] if d.get("level") == 1)))
     if opt["EXTERNAL"]:
         print("外部推荐文献：%d 篇（候选池 %d 篇）" % (len(opt["EXTERNAL"]), len(opt["EXTERNAL_CANDIDATES"])))
-    if opt["LAB"]:
-        print("工程实验室：%d 个模块 / %d 个算法 / %d 个学习单元 / %d 个失败模式" % (
-            len(opt["LAB"].get("modules") or []), len(opt["LAB"].get("algorithms") or []),
-            len(opt["LAB"].get("learning") or []), len(opt["LAB"].get("failures") or [])))
     if opt["LANDSCAPE"]:
         print("研究现状报告：%d 问" % len(opt["LANDSCAPE"].get("answers") or []))
     print("侧栏菜单：%d 个 —— %s" % (
         len(cfg["views"]), " / ".join(v.get("name") or v.get("id") for v in cfg["views"])))
-    # 实验室是唯一"不会因为放了数据就自动出现"的一页，提示必须和这条规则一致，
-    # 否则日志会告诉用户"无需手改 config"，与 V4.7 的实际行为相反。
-    if "工程实验室" in nav_added and lab_on:
-        nav_added.remove("工程实验室")
-        why = "--with-lab" if "--with-lab" in sys.argv else "config.features.lab"
-        print("  已启用：工程实验室（%s 显式打开）" % why)
     if nav_added:
         # 说出"为什么多出来"，否则用户会以为 config 被偷偷改了。
-        print("  自动加入：%s（data/ 里检测到对应数据，无需手改 config.json）" % "、".join(nav_added))
+        print("  自动加入：%s" % "、".join(nav_added))
     if nav_dropped:
         print("  未显示：%s（data/ 里没有对应数据）" % "、".join(nav_dropped))
     print("输出：%s" % out)
